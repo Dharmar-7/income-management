@@ -5,6 +5,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { ThemeProvider } from '@/context/ThemeContext';
+import { ToastProvider } from '@/context/ToastContext';
 
 // Syncs the signed-in Clerk user into our DB on first load.
 // POST /users/me is idempotent — safe to call on every sign-in.
@@ -43,8 +44,10 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <UserSync />
-        {children}
+        <ToastProvider>
+          <UserSync />
+          {children}
+        </ToastProvider>
       </QueryClientProvider>
     </ThemeProvider>
   );

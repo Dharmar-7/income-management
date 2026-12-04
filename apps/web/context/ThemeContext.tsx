@@ -14,6 +14,10 @@ const ThemeContext = createContext<ThemeContextValue>({
   toggleTheme: () => {},
 });
 
+function apply(t: Theme) {
+  document.documentElement.classList.toggle('dark', t === 'dark');
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>('light');
 
@@ -24,10 +28,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     apply(initial);
     setTheme(initial);
   }, []);
-
-  function apply(t: Theme) {
-    document.documentElement.classList.toggle('dark', t === 'dark');
-  }
 
   function toggleTheme() {
     setTheme(prev => {
