@@ -254,6 +254,7 @@ export class TransactionsService {
       categoryId?: string;
       bankId?: string;
       description?: string;
+      rememberName?: boolean;
     },
   ) {
     const userId = await this.resolveUserId(clerkId);
@@ -278,11 +279,16 @@ export class TransactionsService {
     if (data.description !== undefined) update.description = data.description.trim() || null;
 
     try {
-      return await this.prisma.transaction.update({
+      const updated = await this.prisma.transaction.update({
         where: { id: transactionId, userId },
         data: update,
         include: { category: true, bank: { select: { id: true, name: true, color: true } } },
       });
+      if (data.rememberName && updated.upiId && data.merchant !== undefined && updated.merchant) {
+        const renamedOthers = await this.rememberName(userId, updated);
+        return { ...updated, renamedOthers };
+      }
+      return updated;
     } catch (e: any) {
       // Editing merchant/amount/date can collide with the @@unique([userId, merchant, amount, date])
       if (e?.code === 'P2002') {
@@ -295,6 +301,43 @@ export class TransactionsService {
         throw new NotFoundException('Transaction not found.');
       }
       throw e;
+    }
+  }
+
+  // "Remember this name": the user renamed a transaction that came with only a
+  // UPI ID (TMB SMS carry no names). Save UPI ID → name (and category) so later
+  // SMS from that UPI ID use it, and rename their earlier transactions from it.
+  // Returns how many earlier transactions were renamed.
+  private async rememberName(
+    userId: string,
+    tx: { id: string; upiId: string | null; merchant: string; categoryId: string | null },
+  ): Promise<number> {
+    const upiId = tx.upiId!.toLowerCase();
+    await this.prisma.payeeName.upsert({
+      where: { userId_upiId: { userId, upiId } },
+      update: { name: tx.merchant, categoryId: tx.categoryId },
+      create: { userId, upiId, name: tx.merchant, categoryId: tx.categoryId },
+    });
+
+    const data = { merchant: tx.merchant, ...(tx.categoryId ? { categoryId: tx.categoryId } : {}) };
+    const where = { userId, upiId, id: { not: tx.id }, NOT: { merchant: tx.merchant } };
+    try {
+      return (await this.prisma.transaction.updateMany({ where, data })).count;
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e;
+      // One of them would clash with an existing entry (same name, amount and
+      // time) — rename the rest one by one and leave that one as it is.
+      const rows = await this.prisma.transaction.findMany({ where, select: { id: true } });
+      let count = 0;
+      for (const r of rows) {
+        try {
+          await this.prisma.transaction.update({ where: { id: r.id }, data });
+          count++;
+        } catch (err: any) {
+          if (err?.code !== 'P2002') throw err;
+        }
+      }
+      return count;
     }
   }
 

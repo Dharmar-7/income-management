@@ -13,6 +13,27 @@ export interface Release { date: string; title: string; points: string[] }
 
 export const CHANGELOG: Release[] = [
   {
+    date: '2026-12-04',
+    title: '🏷️ Better names for bank SMS payments',
+    points: [
+      'IOB SMS now show the person’s name: “Murugan S” instead of “Bank Transaction”, and the sender’s name when money comes in. Their UPI ID and payer remark go in the note.',
+      'IOB EMI auto-debits (ECS) are now called “EMI auto-debit” instead of “Bank Transaction”. BHIM cashback shows as “BHIM Cashback”.',
+      'TMB SMS only include the other person’s UPI ID, never their name. Rename one (tap it → Edit) and keep “Remember this name” ticked: earlier and future payments from that UPI ID get the same name and category.',
+      'Phone-number and QR-code UPI IDs are shown in full (q123456789@ybl) so you can tell them apart.',
+    ],
+  },
+  {
+    date: '2026-12-03',
+    title: '💻 More of Velora on the website',
+    points: [
+      'The Velora website now has Settlements, Loans & EMIs and Recurring (Money menu), Habits, Calendar and Documents (Life menu), and Velora Brain, Investment Coach, Stock Check and Safety Net (Plan menu), and News, Jobs, ATS Check, Saved and Watchlist (Explore menu). They work the same way as in the app, and your data is shared.',
+      'Brain, Coach, Stock Check and Safety Net use the exact same calculations on both. Your money profile, Safety Net choices, saved jobs and articles, and job tracker are kept per device, so the website keeps its own. Turn on Job Finder in the website’s Settings to see Jobs there. Your Watchlist and job alerts stay managed in the app.',
+      'The website’s dashboard shows your bank balance chip, today’s habits to tick off, and upcoming occasions.',
+      'The website can also import bank statements (PDF or photo), and its More → Alerts page changes the same alert settings as 🔔 Alerts here. Alerts still arrive on your phone.',
+      'The website has its own Guide (More → Guide). Only bank SMS sync and home-screen widgets stay phone-only.',
+    ],
+  },
+  {
     date: '2026-11-22',
     title: '📰 Headlines widget: categories and more stories',
     points: [
@@ -275,7 +296,7 @@ export const GUIDE: GuideSection[] = [
       { icon: '🛟', title: 'Safety Net', what: 'How many months you could cover essentials if income stopped — with ways to stretch it and a first-week plan.', how: 'Set your emergency fund on the screen for an accurate runway.' },
       { icon: '🆘', title: 'Emergency Mode', what: 'A Settings switch that leads your Home with the survival view. Turn it off when you’re back on your feet.' },
       { icon: '📄', title: 'Reports', what: 'Monthly and yearly summaries, your top categories, and a CSV export.' },
-      { icon: '📥', title: 'Import', what: 'Turn a PDF or photo of a statement into transactions — parsed on your device, and reviewed before anything is saved. On Android, Sync Bank SMS once and new bank SMS are then added automatically whenever you open the app.' },
+      { icon: '📥', title: 'Import', what: 'Turn a PDF or photo of a statement into transactions — parsed on your device, and reviewed before anything is saved. On Android, Sync Bank SMS once and new bank SMS are then added automatically whenever you open the app. When an SMS only has a UPI ID (TMB), rename that transaction once with “Remember this name” and Velora uses your name for that UPI ID from then on.' },
     ],
   },
   {

@@ -5,6 +5,7 @@ import {
   IsPositive,
   IsEnum,
   IsDateString,
+  IsBoolean,
   MaxLength,
 } from 'class-validator';
 import { TransactionType } from '@prisma/client';
@@ -44,4 +45,10 @@ export class UpdateTransactionDto {
   @IsString()
   @MaxLength(500) // prevent absurdly long notes
   description?: string;
+
+  // With a new merchant name on a transaction that has a UPI ID: remember the
+  // name for that UPI ID (future SMS + earlier transactions from it).
+  @IsOptional()
+  @IsBoolean()
+  rememberName?: boolean;
 }

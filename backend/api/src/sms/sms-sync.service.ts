@@ -62,6 +62,8 @@ export class SmsSyncService {
     // Manual/statement rows already matched to an SMS in this run — each can
     // absorb only one SMS, so two real ₹20 payments on one day both import.
     const claimed = new Set<string>();
+    // Names the user gave to UPI IDs ("q123456789@ybl" → "Tea shop").
+    const remembered = await this.rememberedNames(userId, parsed);
 
     for (const tx of parsed) {
       try {
@@ -70,19 +72,22 @@ export class SmsSyncService {
           continue;
         }
 
-        const categoryId = this.categorizer.getCategoryId(tx.merchant) || undefined;
+        const known = tx.upiId ? remembered.get(tx.upiId) : undefined;
+        const merchant = known?.name ?? tx.merchant;
+        const categoryId = known?.categoryId || this.categorizer.getCategoryId(merchant) || undefined;
 
         const created = await this.prisma.transaction.create({
           select: { id: true },
           data: {
             userId,
-            merchant: tx.merchant,
+            merchant,
             amount: tx.amount,
             date: tx.date,
             type: tx.type,
             source: tx.source,
             upiRef: tx.upiRef ?? undefined,
-            description: null,
+            upiId: tx.upiId ?? undefined,
+            description: tx.note ?? null, // UPI ID / payer remark / branch code
             categoryId,
             bankId: this.matchBank(banks, tx.bank),
           },
@@ -116,6 +121,25 @@ export class SmsSyncService {
     return { imported, skipped, failed, importedIds, atmTransactions };
   }
 
+  // The user's remembered names for the UPI IDs in this batch. A remembered
+  // category is used only if it still exists.
+  private async rememberedNames(
+    userId: string,
+    parsed: ParsedSmsTransaction[],
+  ): Promise<Map<string, { name: string; categoryId: string | null }>> {
+    const ids = [...new Set(parsed.map(t => t.upiId).filter((x): x is string => !!x))];
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.payeeName.findMany({
+      where: { userId, upiId: { in: ids } },
+      select: { upiId: true, name: true, categoryId: true },
+    });
+    const catIds = [...new Set(rows.map(r => r.categoryId).filter((x): x is string => !!x))];
+    const live = catIds.length
+      ? new Set((await this.prisma.category.findMany({ where: { id: { in: catIds } }, select: { id: true } })).map(c => c.id))
+      : new Set<string>();
+    return new Map(rows.map(r => [r.upiId, { name: r.name, categoryId: r.categoryId && live.has(r.categoryId) ? r.categoryId : null }]));
+  }
+
   private matchBank(banks: { id: string; name: string }[], hint: string | null): string | undefined {
     if (!hint) return undefined;
     const h = hint.toLowerCase();
@@ -128,10 +152,12 @@ export class SmsSyncService {
 
   // Three-tier deduplication
   private async isDuplicate(userId: string, tx: ParsedSmsTransaction, claimed: Set<string>): Promise<boolean> {
-    // Tier 1: the very same SMS read again (same merchant, amount and exact
-    // timestamp — the transaction table's unique key).
+    // Tier 1: the very same SMS read again — same amount and the SMS's exact
+    // timestamp (to the millisecond). Deliberately NOT matched on the name, so
+    // a re-read after the name parser improves (or after you rename the entry)
+    // still counts as already imported.
     const sameSms = await this.prisma.transaction.findFirst({
-      where: { userId, merchant: tx.merchant, amount: tx.amount, date: tx.date },
+      where: { userId, amount: tx.amount, date: tx.date, source: ImportSource.SMS },
       select: { id: true },
     });
     if (sameSms) return true;

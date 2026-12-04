@@ -464,4 +464,80 @@ describe('SmsParserService', () => {
       expect(tx.bank).toBeNull();
     });
   });
+
+  // ─── Real IOB / TMB formats (Nov–Dec 2026; names, IDs and numbers changed) ─
+
+  describe('IOB and TMB names', () => {
+    const tmb = (body: string) => service.parse([makeSms(body, { address: 'JD-TMBANK-S' })])[0];
+    const iob = (body: string) => service.parse([makeSms(body, { address: 'VM-IOBCHN-S' })])[0];
+
+    it('TMB UPI debit: keeps a number-like UPI ID whole', () => {
+      const tx = tmb('Your A/c No.XXXX1234 is debited with Rs.35.00 on 16-11-2026 09:05 PM and YESB A/c linked to q123456789@ybl is credited (UPI Ref No.661111111111).Current AVBL bal is Rs.196.12 - TMB');
+      expect(tx).toMatchObject({ merchant: 'q123456789@ybl', note: 'q123456789@ybl', upiId: 'q123456789@ybl', type: TransactionType.DEBIT, amount: 35, upiRef: '661111111111', bank: 'TMB' });
+    });
+
+    it('TMB UPI credit: a word-like UPI ID reads as a name', () => {
+      const tx = tmb('Your A/c No.XXXX1234 is credited with Rs.80.00 on 03-12-2026 09:26 PM and BARB A/c linked to ravikumar@okaxis is debited (UPI Ref No.670000000001).Current AVBL bal is Rs.246.12 - TMB');
+      expect(tx).toMatchObject({ merchant: 'Ravikumar', note: 'ravikumar@okaxis', upiId: 'ravikumar@okaxis', type: TransactionType.CREDIT, amount: 80 });
+    });
+
+    it('TMB ATM withdrawal', () => {
+      const tx = tmb('Ur Acc#311234 debited with Rs.1,500.00 for ATM Txn. Card#1111. Ref#631100000000. Acc Bal Rs.1700.97. Please use nearby TMB ATM to enjoy more value added services at free of charge. Use Whatsapp Banking facility to find out location of nearest TMB ATM. Customer Care:0461-2383342,2383343-TMB');
+      expect(tx).toMatchObject({ merchant: 'ATM Withdrawal', isAtm: true, amount: 1500, balance: 1700.97 });
+    });
+
+    it('IOB ECS branch entry is an EMI auto-debit', () => {
+      const tx = iob('Rs.12500.00 Debited from SB-xxx1234 AcBal:20000.50 CLRBal: 20000.50 [BDECS-T049 ] ANNA NAGAR BRA on 03-12-2026 09:35:52.IOB.');
+      expect(tx).toMatchObject({ merchant: 'EMI auto-debit', note: 'ECS · Anna Nagar branch · BDECS-T049', amount: 12500, balance: 20000.5, type: TransactionType.DEBIT, upiId: null });
+    });
+
+    it('IOB non-ECS branch entry names the branch', () => {
+      const tx = iob('Rs.900.00 Debited from SB-xxx1234 AcBal:19100.50 CLRBal: 19100.50 [BDCHQ-T011 ] ANNA NAGAR BRA on 04-12-2026 11:00:00.IOB.');
+      expect(tx).toMatchObject({ merchant: 'Anna Nagar branch', note: 'Branch entry BDCHQ-T011' });
+    });
+
+    it('IOB UPI debit: the payee name', () => {
+      const tx = iob('Your a/c XXXXX12 debited for payee MURUGAN S for Rs. 5.00 on 2026-12-02, ref 633600000000.If not you, report to your bank immediately-IOB.');
+      expect(tx).toMatchObject({ merchant: 'Murugan S', upiId: null, amount: 5, type: TransactionType.DEBIT, upiRef: '633600000000' });
+    });
+
+    it('IOB AutoPay heads-up is not a transaction yet', () => {
+      expect(iob('UPI AutoPay Alert: 500.00 will be deducted from IOB account XXXXX12 for ICCL - Mutual Funds - Autopay on 2026-08-01 -IOB')).toBeUndefined();
+    });
+
+    it('IOB UPI credit: BHIM cashback', () => {
+      const tx = iob('Your a/c no. XXXXX12 is credited by Rs.11.00 on 2026-09-13 10:01:09.080, from NPCI BHIM-bhimcashback!hdfcbank(UPI Ref no 104000000001).Payer Remark - BHIMCASHBACK -IOB');
+      expect(tx).toMatchObject({ merchant: 'BHIM Cashback', note: 'bhimcashback@hdfcbank', amount: 11 });
+    });
+
+    it('IOB UPI credit from a person: name first, UPI ID and remark in the note', () => {
+      const tx = iob('Your a/c no. XXXXX12 is credited by Rs.250.00 on 2026-12-01 18:20:11.000, from SELVI K-selvi.k@okicici(UPI Ref no 104000000002).Payer Remark - lunch -IOB');
+      expect(tx).toMatchObject({ merchant: 'Selvi K', note: 'selvi.k@okicici · lunch', upiId: 'selvi.k@okicici', type: TransactionType.CREDIT, amount: 250 });
+    });
+
+    it('a sentence-ending full stop is not part of the UPI ID', () => {
+      const [a] = service.parse([makeSms('Rs.120 debited to zomato@icici. UPI Ref:412345678901.')]);
+      const [b] = service.parse([makeSms('Rs.120 debited to zomato@icici on 01-12. UPI Ref:412345678902.')]);
+      expect(a.upiId).toBe('zomato@icici');
+      expect(a.upiId).toBe(b.upiId);
+
+      const named = iob('Your a/c no. XXXXX12 is credited by Rs.250.00 on 2026-12-01, from SELVI K-selvi.k@okicici. Payer Remark - lunch -IOB');
+      expect(named.upiId).toBe('selvi.k@okicici');
+    });
+
+    it('an email address is not a UPI ID', () => {
+      const tx = service.parse([makeSms('Rs.500 debited from a/c XX1234 on 01-12-2026. Not you? Write to care@iob.in')])[0];
+      expect(tx.upiId).toBeNull();
+      expect(tx.merchant).not.toBe('Care');
+    });
+
+    it('stays fast on a long payer remark with trailing spaces (no catastrophic backtracking)', () => {
+      const body = 'Your a/c no. XXXXX12 is credited by Rs.5.00 on 2026-12-01. Payer Remark - ' + ' '.repeat(2000) + 'x\ny';
+      const t = Date.now();
+      const tx = iob(body);
+      expect(Date.now() - t).toBeLessThan(500);
+      expect(tx.amount).toBe(5);
+    });
+  });
 });
+

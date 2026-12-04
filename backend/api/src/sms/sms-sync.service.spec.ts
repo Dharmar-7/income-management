@@ -17,6 +17,8 @@ function makeMockPrisma() {
       update: jest.fn().mockResolvedValue({}),
     },
     bank: { findMany: jest.fn().mockResolvedValue([]) },
+    payeeName: { findMany: jest.fn().mockResolvedValue([]) },
+    category: { findMany: jest.fn().mockResolvedValue([]) },
     transaction: {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn().mockResolvedValue(null),
@@ -122,6 +124,42 @@ describe('SmsSyncService', () => {
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { clerkId: CLERK_ID },
       data: { smsSyncedAt: expect.any(Date) },
+    });
+  });
+
+  describe('remembered names', () => {
+    const TMB = 'Your A/c No.XXXX1234 is debited with Rs.35.00 on 16-11-2026 09:05 PM and YESB A/c linked to q123456789@ybl is credited (UPI Ref No.661111111111).Current AVBL bal is Rs.196.12 - TMB';
+
+    it('uses the name and category the user gave that UPI ID', async () => {
+      prisma.payeeName.findMany.mockResolvedValue([{ upiId: 'q123456789@ybl', name: 'Tea shop', categoryId: 'cat-food' }]);
+      prisma.category.findMany.mockResolvedValue([{ id: 'cat-food' }]);
+      await service.sync(CLERK_ID, [sms(TMB, 0, 'JD-TMBANK-S')]);
+      expect(prisma.payeeName.findMany.mock.calls[0][0].where).toEqual({ userId: USER_ID, upiId: { in: ['q123456789@ybl'] } });
+      expect(prisma.transaction.create.mock.calls[0][0].data).toMatchObject({
+        merchant: 'Tea shop', categoryId: 'cat-food', upiId: 'q123456789@ybl', description: 'q123456789@ybl',
+      });
+    });
+
+    it('ignores a remembered category that no longer exists', async () => {
+      prisma.payeeName.findMany.mockResolvedValue([{ upiId: 'q123456789@ybl', name: 'Tea shop', categoryId: 'gone' }]);
+      await service.sync(CLERK_ID, [sms(TMB, 0, 'JD-TMBANK-S')]);
+      expect(prisma.transaction.create.mock.calls[0][0].data).toMatchObject({ merchant: 'Tea shop', categoryId: undefined });
+    });
+
+    it('keeps the parsed name when nothing is remembered, and skips the lookup without UPI IDs', async () => {
+      await service.sync(CLERK_ID, [sms(TMB, 0, 'JD-TMBANK-S')]);
+      expect(prisma.transaction.create.mock.calls[0][0].data.merchant).toBe('q123456789@ybl');
+
+      prisma.payeeName.findMany.mockClear();
+      await service.sync(CLERK_ID, [sms('Your a/c XXXXX12 debited for payee MURUGAN S for Rs. 5.00 on 2026-12-02, ref 633600000000.If not you, report to your bank immediately-IOB.', 5)]);
+      expect(prisma.payeeName.findMany).not.toHaveBeenCalled();
+    });
+
+    it('treats a re-read SMS as a duplicate even after a rename (no name match needed)', async () => {
+      await service.sync(CLERK_ID, [sms(TMB, 0, 'JD-TMBANK-S')]);
+      expect(prisma.transaction.findFirst.mock.calls[0][0].where).toEqual({
+        userId: USER_ID, amount: 35, date: new Date(DAY), source: ImportSource.SMS,
+      });
     });
   });
 });

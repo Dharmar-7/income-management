@@ -21,7 +21,9 @@ function makeMockPrisma() {
       update: jest.fn(),
       create: jest.fn(),
       delete: jest.fn(),
+      updateMany: jest.fn(),
     },
+    payeeName: { upsert: jest.fn() },
     category: {
       findMany: jest.fn(),
     },
@@ -243,6 +245,49 @@ describe('TransactionsService', () => {
 
       const result = await service.update(CLERK_ID, 'tx-1', { description: 'Updated note' });
       expect(result).toEqual(updatedTx);
+    });
+
+    describe('remember this name', () => {
+      const renamed = { id: 'tx-1', merchant: 'Tea shop', upiId: 'q123456789@ybl', categoryId: 'cat-food', category: null };
+
+      it('saves UPI ID → name + category and renames earlier ones from that UPI ID', async () => {
+        prisma.transaction.update.mockResolvedValue(renamed);
+        prisma.transaction.updateMany.mockResolvedValue({ count: 3 });
+
+        const result = await service.update(CLERK_ID, 'tx-1', { merchant: 'Tea shop', rememberName: true });
+
+        expect(prisma.payeeName.upsert).toHaveBeenCalledWith({
+          where: { userId_upiId: { userId: MOCK_USER.id, upiId: 'q123456789@ybl' } },
+          update: { name: 'Tea shop', categoryId: 'cat-food' },
+          create: { userId: MOCK_USER.id, upiId: 'q123456789@ybl', name: 'Tea shop', categoryId: 'cat-food' },
+        });
+        expect(prisma.transaction.updateMany).toHaveBeenCalledWith({
+          where: { userId: MOCK_USER.id, upiId: 'q123456789@ybl', id: { not: 'tx-1' }, NOT: { merchant: 'Tea shop' } },
+          data: { merchant: 'Tea shop', categoryId: 'cat-food' },
+        });
+        expect(result).toMatchObject({ merchant: 'Tea shop', renamedOthers: 3 });
+      });
+
+      it('does nothing extra without the tick, or without a UPI ID', async () => {
+        prisma.transaction.update.mockResolvedValue(renamed);
+        await service.update(CLERK_ID, 'tx-1', { merchant: 'Tea shop' });
+        prisma.transaction.update.mockResolvedValue({ ...renamed, upiId: null });
+        await service.update(CLERK_ID, 'tx-1', { merchant: 'Tea shop', rememberName: true });
+        expect(prisma.payeeName.upsert).not.toHaveBeenCalled();
+        expect(prisma.transaction.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('skips an earlier entry that would clash, renaming the rest', async () => {
+        prisma.transaction.update
+          .mockResolvedValueOnce(renamed)
+          .mockRejectedValueOnce({ code: 'P2002' })
+          .mockResolvedValueOnce({});
+        prisma.transaction.updateMany.mockRejectedValue({ code: 'P2002' });
+        prisma.transaction.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
+
+        const result = await service.update(CLERK_ID, 'tx-1', { merchant: 'Tea shop', rememberName: true });
+        expect(result).toMatchObject({ renamedOthers: 1 });
+      });
     });
   });
 

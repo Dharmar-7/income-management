@@ -47,6 +47,7 @@ model User {
   habits                Habit[]
   habitCheckins         HabitCheckin[]
   banks                 Bank[]
+  payeeNames            PayeeName[]
   pushTokens            PushToken[]
   jobSearches           SavedJobSearch[]
   watches               Watch[]
@@ -172,6 +173,7 @@ model Transaction {
   type        TransactionType                // DEBIT (money out) or CREDIT (money in)
   source      ImportSource                   // how it was imported
   upiRef      String?                        // UPI reference number for deduplication across sources
+  upiId       String?                        // the other side's UPI ID (lowercase), from bank SMS — key for remembered names
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -196,6 +198,7 @@ model Transaction {
   @@index([userId, date])
   @@index([userId, type, date])
   @@index([userId, categoryId, date])
+  @@index([userId, upiId])
   @@index([userId, bankId, date])
 }
 
@@ -768,4 +771,22 @@ model HabitCheckin {
 enum HabitStatus {
   DONE     // ✅ full completion (counts 1.0)
   PARTIAL  // 🟡 partial completion (counts 0.5)
+}
+
+// A name the user gave to a UPI ID. Some bank SMS (TMB) carry only the other
+// side's UPI ID ("q123456789@ybl"), never a name; once the user renames one
+// such transaction with "Remember this name", later SMS from that UPI ID get
+// this name (and category, if set) automatically.
+model PayeeName {
+  id         String   @id @default(uuid())
+  upiId      String                          // lowercase, e.g. "q123456789@ybl"
+  name       String                          // what the user calls them, e.g. "Tea shop"
+  categoryId String?                         // remembered category (plain id, checked before use)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, upiId])
 }

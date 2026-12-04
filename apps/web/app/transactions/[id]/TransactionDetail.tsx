@@ -6,6 +6,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import CustomSelect from '@/components/CustomSelect';
+import { useToast } from '@/context/ToastContext';
 
 interface Category {
   id: string;
@@ -23,6 +24,7 @@ interface Transaction {
   type: TxType;
   description: string | null;
   source: string;
+  upiId?: string | null; // the other side's UPI ID (bank SMS) — names can be remembered for it
   category: Category | null;
 }
 
@@ -81,6 +83,8 @@ export default function TransactionDetail({ id }: { id: string }) {
   const [date, setDate] = useState<string>('');
   const [txType, setTxType] = useState<TxType>('DEBIT');
   const [isEditing, setIsEditing] = useState(false);
+  const [rememberName, setRememberName] = useState(true);
+  const toast = useToast();
   const [formError, setFormError] = useState<string | null>(null);
 
   // Pull current values into the edit form (used on load + Cancel)
@@ -124,14 +128,23 @@ export default function TransactionDetail({ id }: { id: string }) {
       date?: string;
       categoryId?: string;
       description?: string;
+      rememberName?: boolean;
     }) => {
       const token = await getToken();
-      return apiFetch<Transaction>(`/transactions/${id}`, token!, {
+      return apiFetch<Transaction & { renamedOthers?: number }>(`/transactions/${id}`, token!, {
         method: 'PATCH',
         body: JSON.stringify(body),
       });
     },
-    onSuccess: () => {
+    onSuccess: saved => {
+      if (saved?.renamedOthers !== undefined && saved.upiId) {
+        const n = saved.renamedOthers;
+        toast.show(
+          `Velora will call ${saved.upiId} “${saved.merchant}” from now on` +
+            (n ? `, and renamed ${n} earlier ${n === 1 ? 'one' : 'ones'}.` : '.'),
+          { type: 'success' },
+        );
+      }
       // Invalidate so the list, detail and dashboard aggregate all refresh
       queryClient.invalidateQueries({ queryKey: ['transaction', id] });
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
@@ -139,6 +152,8 @@ export default function TransactionDetail({ id }: { id: string }) {
       setIsEditing(false);
     },
   });
+
+  const nameChanged = !!tx && merchant.trim() !== '' && merchant.trim() !== tx.merchant;
 
   function handleSave() {
     const parsed = parseFloat(amount);
@@ -163,6 +178,7 @@ export default function TransactionDetail({ id }: { id: string }) {
       // '' clears the field on the backend (Uncategorized / no note)
       categoryId: selectedCategory,
       description: note,
+      ...(nameChanged && tx?.upiId && rememberName ? { rememberName: true } : {}),
     });
   }
 
@@ -293,6 +309,22 @@ export default function TransactionDetail({ id }: { id: string }) {
                 placeholder="e.g. Swiggy"
                 className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-gray-400"
               />
+              {tx.upiId && nameChanged && (
+                <label className="mt-2 flex items-start gap-2 text-sm text-gray-600 dark:text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rememberName}
+                    onChange={e => setRememberName(e.target.checked)}
+                    className="mt-0.5 accent-indigo-600"
+                  />
+                  <span>
+                    Remember this name for <span className="font-mono text-xs">{tx.upiId}</span>
+                    <span className="block text-xs text-gray-400 dark:text-gray-500">
+                      Earlier and future payments with this UPI ID get the same name (and category).
+                    </span>
+                  </span>
+                </label>
+              )}
             </div>
 
             <div>

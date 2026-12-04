@@ -51,6 +51,7 @@ interface Transaction {
   description: string | null;
   category: { id: string; name: string; icon: string } | null;
   bank: { id: string; name: string; color: string } | null;
+  upiId?: string | null;
 }
 
 interface TransactionsResponse {
@@ -128,6 +129,7 @@ export default function TransactionsScreen() {
       description: tx.description,
       category: tx.category ? { id: tx.category.id } : null,
       bank: tx.bank ? { id: tx.bank.id } : null,
+      upiId: tx.upiId ?? null,
     });
     setShowSheet(true);
   }

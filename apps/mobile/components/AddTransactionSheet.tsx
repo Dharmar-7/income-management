@@ -17,6 +17,7 @@ import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import BankPickerField from '@/components/BankPickerField';
 import { useTheme } from '@/context/ThemeContext';
+import { useToast } from '@/context/ToastContext';
 import type { Theme } from '@/lib/theme';
 
 interface Category {
@@ -37,6 +38,7 @@ export interface EditingTransaction {
   description: string | null;
   category: { id: string } | null;
   bank?: { id: string } | null;
+  upiId?: string | null; // the other side's UPI ID (bank SMS) — a new name can be remembered for it
 }
 
 interface Props {
@@ -73,6 +75,9 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
   const [description, setDescription] = useState('');
   const [showCategories, setShowCategories] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [rememberName, setRememberName] = useState(true);
+  const toast = useToast();
+  const nameChanged = !!editing && merchant.trim() !== '' && merchant.trim() !== editing.merchant;
 
   // When the sheet opens, seed the form: from the transaction being edited,
   // or back to blank defaults for a new one.
@@ -91,6 +96,7 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
       if (initialType) setTxType(initialType);
     }
     setShowCategories(false);
+    setRememberName(true);
   }, [visible, editing]); // eslint-disable-line react-hooks/exhaustive-deps -- initialType is read only when the sheet opens
 
   function reset() {
@@ -131,7 +137,8 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
       if (isEdit && editing) {
         // PATCH only the editable fields. Empty category/note are sent as ''
         // so the backend can clear them.
-        await apiFetch(`/transactions/${editing.id}`, token!, {
+        const remember = nameChanged && !!editing.upiId && rememberName;
+        const saved = await apiFetch<{ merchant: string; renamedOthers?: number }>(`/transactions/${editing.id}`, token!, {
           method: 'PATCH',
           body: JSON.stringify({
             amount: parsed,
@@ -141,8 +148,17 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
             categoryId,
             bankId: bankId ?? '',
             description: description.trim(),
+            ...(remember ? { rememberName: true } : {}),
           }),
         });
+        if (remember && saved?.renamedOthers !== undefined) {
+          const n = saved.renamedOthers;
+          toast.show(
+            `Velora will call ${editing.upiId} “${saved.merchant}” from now on` +
+              (n ? `, and renamed ${n} earlier ${n === 1 ? 'one' : 'ones'}.` : '.'),
+            { type: 'success' },
+          );
+        }
       } else {
         await apiFetch('/transactions', token!, {
           method: 'POST',
@@ -277,6 +293,23 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
                 style={styles.input}
                 maxLength={200}
               />
+              {editing?.upiId && nameChanged && (
+                <TouchableOpacity
+                  onPress={() => setRememberName(v => !v)}
+                  activeOpacity={0.7}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: rememberName }}
+                  style={styles.rememberRow}
+                >
+                  <View style={[styles.checkbox, rememberName && { backgroundColor: c.primary, borderColor: c.primary }]}>
+                    {rememberName && <Text style={styles.checkMark}>✓</Text>}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rememberText}>Remember this name for {editing.upiId}</Text>
+                    <Text style={styles.rememberHint}>Earlier and future payments with this UPI ID get the same name (and category).</Text>
+                  </View>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Category */}
@@ -405,6 +438,14 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   typeBtnTextActive: { color: c.onColor },
 
   field: { marginBottom: 14 },
+  rememberRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 10 },
+  checkbox: {
+    width: 20, height: 20, borderRadius: 6, borderWidth: 2, borderColor: c.textFaint,
+    alignItems: 'center', justifyContent: 'center', marginTop: 1,
+  },
+  checkMark: { color: c.onColor, fontSize: 12, fontWeight: '800' },
+  rememberText: { fontSize: 13, fontWeight: '600', color: c.text },
+  rememberHint: { fontSize: 11.5, color: c.textMuted, marginTop: 2, lineHeight: 16 },
   label: { fontSize: 12, fontWeight: '500', color: c.textMuted, marginBottom: 6 },
   input: {
     borderWidth: 1, borderColor: c.inputBorder, borderRadius: 12,
