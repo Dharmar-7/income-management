@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'apps/mobile/**'
+      - 'packages/core/**'
       - '.github/workflows/mobile-build.yml'
 
 jobs:

@@ -1,0 +1,8 @@
+{
+  "name": "@income/core",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Plain TypeScript logic shared by the phone app and the website (Velora Brain, Investment Coach, Stock Check, Safety Net maths). No React, no storage, no network.",
+  "main": "investCoach.ts",
+  "sideEffects": false
+}
