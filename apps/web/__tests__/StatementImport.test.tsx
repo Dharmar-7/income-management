@@ -282,7 +282,35 @@ describe('Bank statement import', () => {
     choose(pdf());
     await screen.findByText('Review 3 transactions');
     fireEvent.click(screen.getByRole('button', { name: 'Import 3 transactions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save without a bank' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Server error');
     expect(screen.getByText('Review 3 transactions')).toBeInTheDocument();
+  });
+  it('asks "Which bank?" when importing with no bank picked — pick one, or save without', async () => {
+    route({
+      'POST /import/statement/parse': { transactions: ROWS, count: 3 },
+      'GET /transactions/categories': CATS,
+      'GET /banks': BANKS,
+      'POST /import/statement/commit': { imported: 3, skipped: 0, duplicates: 0 },
+    });
+    wrap(<ImportView />);
+    choose(pdf());
+    await screen.findByText('Review 3 transactions');
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 transactions' }));
+    const ask = await screen.findByRole('dialog', { name: '🏦 Which bank?' });
+    expect(ask).toHaveTextContent('You haven’t picked a bank for these 3 transactions');
+    expect(calls('POST', '/import/statement/commit')).toHaveLength(0); // nothing saved yet
+
+    // Go back keeps the review, still unsaved.
+    fireEvent.click(within(ask).getByRole('button', { name: 'Go back' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(calls('POST', '/import/statement/commit')).toHaveLength(0);
+
+    // Ask again and pick TMB → saved with it.
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 transactions' }));
+    const ask2 = await screen.findByRole('dialog', { name: '🏦 Which bank?' });
+    fireEvent.click(within(ask2).getByRole('button', { name: 'TMB' }));
+    await waitFor(() => expect(calls('POST', '/import/statement/commit')).toHaveLength(1));
+    expect(JSON.parse(calls('POST', '/import/statement/commit')[0][1].body).bankId).toBe('b2');
   });
 });

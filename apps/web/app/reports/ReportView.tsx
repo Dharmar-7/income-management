@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
-import CustomSelect from '@/components/CustomSelect';
+import { useToast } from '@/context/ToastContext';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -62,6 +62,38 @@ const FULL_MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+// ─── Pay-cycle aware month navigation ──────────────────────────────────────────
+// With a late pay-cycle start (e.g. day 28), the ongoing cycle is labelled with
+// NEXT month's name once the start day passes — so the newest reachable month
+// can be one ahead of the calendar (same rule as the phone).
+export function latestCycle(startDay: number, now = new Date()) {
+  let m = now.getMonth() + 1;
+  let y = now.getFullYear();
+  if (startDay > 15 && now.getDate() >= startDay) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return { m, y };
+}
+
+// The plain-text summary shared from "↗ Share report" (same as the phone's).
+export function reportShareText(r: MonthlyReport, month: number, year: number) {
+  return [
+    `📊 Report — ${FULL_MONTHS[month]} ${year}`,
+    '',
+    `💰 Income:      ${formatINR(r.summary.totalIncome)}`,
+    `💸 Expenses:    ${formatINR(r.summary.totalExpenses)}`,
+    `📈 Net Savings: ${formatINR(r.summary.netSavings)}`,
+    `🔢 Transactions: ${r.summary.transactionCount}`,
+    '',
+    'Top Categories:',
+    ...r.topCategories.map(c => `  ${c.category.icon} ${c.category.name}: ${formatINR(c.total)} (${c.count}×)`),
+    '',
+    'Top Merchants:',
+    ...r.topMerchants.map((m, i) => `  ${i + 1}. ${m.merchant}: ${formatINR(m.total)}`),
+  ].join('\n');
+}
+
 // ─── CSV Download ─────────────────────────────────────────────────────────────
 // We can't use apiFetch here because the endpoint returns a file, not JSON.
 // Instead we fetch raw bytes, create a Blob, and trigger a browser download.
@@ -92,6 +124,7 @@ export default function ReportView() {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
   const [downloading, setDownloading] = useState(false);
+  const toast = useToast();
 
   const monthlyQuery = useQuery({
     queryKey: ['report-monthly', month, year],
@@ -123,6 +156,44 @@ export default function ReportView() {
 
   const r = monthlyQuery.data;
   const a = annualQuery.data;
+
+  const latest = latestCycle(r?.period?.startDay ?? 1, now);
+  const atLatest = year > latest.y || (year === latest.y && month >= latest.m);
+  const isAfterLatest = (m: number, y: number) => y > latest.y || (y === latest.y && m > latest.m);
+
+  function prevMonth() {
+    if (month === 1) { setMonth(12); setYear(y => y - 1); }
+    else setMonth(m => m - 1);
+  }
+
+  function nextMonth() {
+    if (atLatest) return;
+    if (month === 12) { setMonth(1); setYear(y => y + 1); }
+    else setMonth(m => m + 1);
+  }
+
+  async function handleShare() {
+    if (!r) return;
+    const text = reportShareText(r, month, year);
+    const title = `Velora Report — ${FULL_MONTHS[month]} ${year}`;
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, text });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return; // user closed the share sheet
+        // otherwise fall through to copying
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.show('Report copied to clipboard', { type: 'success' });
+    } catch {
+      toast.show('Couldn’t share or copy the report.', { type: 'error' });
+    }
+  }
+
+  const currentRate = a?.months.find(m => m.month === month)?.savingsRate;
   const maxCategoryTotal = r?.topCategories[0]?.total ?? 1;
   const maxMonthExpense = Math.max(...(a?.months.map(m => m.expenses) ?? [1]));
 
@@ -130,19 +201,27 @@ export default function ReportView() {
     <div className="space-y-6">
       {/* Controls */}
       <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 flex flex-wrap gap-3 items-center">
-        <CustomSelect
-          value={String(month)}
-          onChange={v => setMonth(Number(v))}
-          placeholder="Month"
-          options={FULL_MONTHS.slice(1).map((name, i) => ({ value: String(i + 1), label: name, icon: '📅' }))}
-        />
-
-        <CustomSelect
-          value={String(year)}
-          onChange={v => setYear(Number(v))}
-          placeholder="Year"
-          options={[now.getFullYear() - 1, now.getFullYear()].map(y => ({ value: String(y), label: String(y) }))}
-        />
+        {/* ‹ Month Year › — can't go past the newest (ongoing) pay cycle */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={prevMonth}
+            aria-label="Previous month"
+            className="w-9 h-9 rounded-full border border-gray-200 dark:border-gray-600 text-lg font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+          >
+            ‹
+          </button>
+          <span className="min-w-[9rem] text-center font-bold text-gray-900 dark:text-white">
+            {FULL_MONTHS[month]} {year}
+          </span>
+          <button
+            onClick={nextMonth}
+            disabled={atLatest}
+            aria-label="Next month"
+            className="w-9 h-9 rounded-full border border-gray-200 dark:border-gray-600 text-lg font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            ›
+          </button>
+        </div>
 
         {r?.period && r.period.startDay > 1 && (
           <span className="text-xs text-gray-400 dark:text-gray-500">
@@ -153,13 +232,45 @@ export default function ReportView() {
         )}
 
         <button
+          onClick={handleShare}
+          disabled={!r}
+          className="ml-auto rounded-full border border-indigo-200 dark:border-indigo-500/40 px-5 py-2 text-sm font-medium text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          ↗ Share report
+        </button>
+
+        <button
           onClick={handleExport}
           disabled={downloading || !r || r.summary.transactionCount === 0}
           title={r && r.summary.transactionCount === 0 ? 'No transactions this month' : undefined}
-          className="ml-auto rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-2 text-sm text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 shadow-md shadow-indigo-200"
+          className="rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-2 text-sm text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 shadow-md shadow-indigo-200"
         >
           {downloading ? 'Exporting...' : '↓ Export CSV'}
         </button>
+      </div>
+
+      {/* Jump straight to a month of the year shown (pill chips, no dropdowns) */}
+      <div className="flex flex-wrap gap-2" aria-label="Pick a month">
+        {MONTH_NAMES.slice(1).map((name, i) => {
+          const m = i + 1;
+          const disabled = isAfterLatest(m, year);
+          return (
+            <button
+              key={name}
+              type="button"
+              disabled={disabled}
+              aria-pressed={m === month}
+              onClick={() => setMonth(m)}
+              className={`px-3 py-1.5 rounded-full text-sm border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                m === month
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200'
+                  : 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
+              }`}
+            >
+              {name}
+            </button>
+          );
+        })}
       </div>
 
       {/* Monthly summary cards */}
@@ -326,7 +437,10 @@ export default function ReportView() {
 
             {/* Savings-rate trend — % of income kept per month */}
             <div className="mb-4">
-              <p className="text-xs text-gray-400 dark:text-gray-500 mb-1.5">Savings rate (% of income kept)</p>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mb-1.5">
+                Savings rate (% of income kept)
+                {currentRate !== null && currentRate !== undefined ? ` — ${currentRate}% in ${MONTH_NAMES[month]}` : ''}
+              </p>
               <div className="flex items-end gap-1.5 h-10">
                 {a.months.map(m => {
                   const rate = m.savingsRate;

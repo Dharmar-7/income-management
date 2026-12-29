@@ -6,10 +6,13 @@ import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import {
+  bareMime, defaultDocName, downloadName, fileIcon, fileKindLabel, GENERIC_MIME, isPreviewableImage, isSafeToOpenInBrowser, resolveMimeType,
+} from '@income/core/fileTypes';
+import {
   cardCls, Chips, ConfirmDialog, type ConfirmData, ghostBtn, inputCls, labelCls, Modal, PageHeader, primaryBtn, SlowSaveHint,
 } from '@/components/ui';
 
-// Web version of the mobile Documents vault: upload images/PDFs (max 10 MB),
+// Web version of the mobile Documents vault: upload any file type (max 10 MB),
 // grouped by category, with expiry warnings. Viewing fetches the file once.
 
 interface DocMeta {
@@ -40,7 +43,6 @@ export function expiryInfo(iso: string | null) {
   return { text: `Valid till ${label}`, urgent: false };
 }
 
-const iconFor = (mime: string) => (mime === 'application/pdf' ? '📄' : mime.startsWith('image') ? '🖼️' : '📎');
 
 export default function DocumentsManager() {
   const { getToken } = useAuth();
@@ -84,7 +86,7 @@ export default function DocumentsManager() {
     <>
       <PageHeader
         title="Documents"
-        subtitle="A private vault for insurance, IDs, warranties and receipts. Images and PDFs up to 10 MB."
+        subtitle="A private vault for insurance, IDs, warranties and receipts. Any file type up to 10 MB — photos, PDFs, Word, Excel and more."
         action={<button onClick={() => setAdding(true)} className={primaryBtn}>＋ Add document</button>}
       />
 
@@ -113,10 +115,10 @@ export default function DocumentsManager() {
                 return (
                   <div key={d.id} className={`${cardCls} p-4 flex items-start gap-3`}>
                     <button onClick={() => setViewing(d)} className="flex items-start gap-3 flex-1 min-w-0 text-left" title="Open">
-                      <span className="text-2xl">{iconFor(d.mimeType)}</span>
+                      <span className="text-2xl">{fileIcon(d.mimeType)}</span>
                       <span className="min-w-0">
                         <span className="block font-semibold text-gray-900 dark:text-white truncate">{d.name}</span>
-                        <span className="block text-xs text-gray-500">{formatSize(d.size)} · added {new Date(d.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+                        <span className="block text-xs text-gray-500">{fileKindLabel(d.mimeType)} · {formatSize(d.size)} · added {new Date(d.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
                         {exp && <span className={`block text-xs font-semibold mt-0.5 ${exp.urgent ? 'text-rose-500' : 'text-gray-500'}`}>{exp.text}</span>}
                         {d.note && <span className="block text-xs italic text-gray-400 truncate">{d.note}</span>}
                       </span>
@@ -142,12 +144,14 @@ export default function DocumentsManager() {
   );
 }
 
-// Turn a data: URI into a blob: URL, which browsers display in an iframe and
-// allow opening in a new tab (data: PDFs are blocked from top-level navigation).
-function dataUriToObjectUrl(dataUri: string) {
-  const [head, b64 = ''] = dataUri.split(',');
-  const mime = head.match(/data:([^;]+)/)?.[1] ?? 'application/octet-stream';
-  const bin = atob(b64);
+// Turn the file's bytes into a blob: URL, which browsers display in an iframe
+// and allow opening in a new tab (data: PDFs are blocked from top-level navigation).
+// Only types that are safe to open keep their (bare) type; anything else (HTML,
+// SVG, unknown…) becomes a plain download so it can never run in this site.
+export function bytesToObjectUrl(base64: string, storedMime: string) {
+  const real = bareMime(storedMime);
+  const mime = isSafeToOpenInBrowser(real) ? real : GENERIC_MIME;
+  const bin = atob(base64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return URL.createObjectURL(new Blob([bytes], { type: mime }));
@@ -155,29 +159,48 @@ function dataUriToObjectUrl(dataUri: string) {
 
 function Viewer({ doc, onClose, onDelete }: { doc: DocMeta; onClose: () => void; onDelete: () => void }) {
   const { getToken } = useAuth();
-  const { data, isLoading, error } = useQuery<DocMeta & { dataUri: string }>({
+  const { data, isLoading, error } = useQuery<DocMeta & { dataBase64?: string; dataUri: string }>({
     queryKey: ['document', doc.id],
     queryFn: async () => apiFetch(`/documents/${doc.id}`, (await getToken())!),
     staleTime: 60 * 60 * 1000, // the file never changes
   });
-  const url = useMemo(() => (data?.dataUri ? dataUriToObjectUrl(data.dataUri) : null), [data]);
+  const url = useMemo(() => {
+    if (!data) return null;
+    try {
+      // Prefer the raw base64; fall back to the part after the data: URI's LAST comma.
+      const b64 = data.dataBase64 ?? data.dataUri.slice(data.dataUri.lastIndexOf(',') + 1);
+      return bytesToObjectUrl(b64, data.mimeType ?? doc.mimeType);
+    } catch {
+      return null; // corrupt data — the error line below covers it
+    }
+  }, [data, doc.mimeType]);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
-  const ext = doc.mimeType === 'application/pdf' ? 'pdf' : doc.mimeType.split('/')[1] ?? 'bin';
+  const canOpen = isSafeToOpenInBrowser(doc.mimeType);
+  const fileName = downloadName(doc.name, doc.mimeType);
 
   return (
     <Modal title={doc.name} subtitle={`${doc.category} · ${formatSize(doc.size)}`} onClose={onClose} wide>
       {isLoading && <p className="text-sm text-gray-400 text-center py-10">Opening…</p>}
-      {error && <p className="text-sm text-rose-500">Couldn’t open this document. Try again.</p>}
-      {url && (doc.mimeType.startsWith('image')
+      {(error || (data && !url)) && <p className="text-sm text-rose-500">Couldn’t open this document. Try again.</p>}
+      {url && (isPreviewableImage(doc.mimeType)
         // eslint-disable-next-line @next/next/no-img-element
         ? <img src={url} alt={doc.name} className="w-full rounded-xl" />
-        : doc.mimeType === 'application/pdf'
-          ? <iframe src={url} title={doc.name} className="w-full h-[60vh] rounded-xl border border-gray-100 dark:border-white/10" />
-          : <p className="text-sm text-gray-500">This file type can’t be previewed. Download it below.</p>)}
+        : canOpen && ['application/pdf', 'text/plain', 'text/csv'].includes(bareMime(doc.mimeType))
+          ? <iframe src={url} title={doc.name} className="w-full h-[60vh] rounded-xl border border-gray-100 dark:border-white/10 bg-white" />
+          : canOpen && bareMime(doc.mimeType).startsWith('video/')
+            ? <video src={url} controls className="w-full rounded-xl" />
+            : canOpen && bareMime(doc.mimeType).startsWith('audio/')
+              ? <audio src={url} controls className="w-full" />
+              : (
+                <div className="text-center py-8">
+                  <p className="text-5xl">{fileIcon(doc.mimeType)}</p>
+                  <p className="text-sm text-gray-500 mt-2">{fileKindLabel(doc.mimeType)} — can’t be previewed here. Download it to open.</p>
+                </div>
+              ))}
       <div className="flex gap-3">
         <button onClick={onDelete} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-rose-500 border border-rose-200 dark:border-rose-500/30">Delete</button>
-        {url && <a href={url} target="_blank" rel="noreferrer" className={`flex-1 text-center ${ghostBtn}`}>Open in new tab</a>}
-        {url && <a href={url} download={`${doc.name}.${ext}`} className={`flex-1 text-center ${primaryBtn}`}>Download</a>}
+        {url && canOpen && <a href={url} target="_blank" rel="noreferrer" className={`flex-1 text-center ${ghostBtn}`}>Open in new tab</a>}
+        {url && <a href={url} download={fileName} className={`flex-1 text-center ${primaryBtn}`}>Download</a>}
       </div>
     </Modal>
   );
@@ -208,12 +231,12 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (name
 
   function choose(f: File | undefined) {
     if (!f) return;
-    if (!(f.type === 'application/pdf' || f.type.startsWith('image/'))) { setError('Choose an image or a PDF.'); return; }
+    if (f.size === 0) { setError('That file is empty.'); return; }
     if (f.size > MAX_BYTES) { setError('Maximum size is 10 MB. Try a compressed PDF or a photo instead.'); return; }
     setError('');
     setFile(f);
-    setPreview(f.type.startsWith('image/') ? URL.createObjectURL(f) : null);
-    if (!name) setName(f.name.replace(/\.[^.]+$/, ''));
+    setPreview(isPreviewableImage(resolveMimeType(f.type, f.name)) ? URL.createObjectURL(f) : null);
+    if (!name) setName(defaultDocName(f.name, resolveMimeType(f.type, f.name)));
   }
 
   async function submit(e: React.FormEvent) {
@@ -226,7 +249,7 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (name
       await apiFetch('/documents', (await getToken())!, {
         method: 'POST',
         body: JSON.stringify({
-          name: name.trim(), category, mimeType: file.type, dataBase64: await readAsBase64(file),
+          name: name.trim(), category, mimeType: resolveMimeType(file.type, file.name), dataBase64: await readAsBase64(file),
           note: note.trim() || undefined, expiresAt: expiresAt || undefined,
         }),
       });
@@ -249,9 +272,9 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (name
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {preview ? <img src={preview} alt="" className="max-h-48 mx-auto rounded-lg" />
-            : file ? <p className="text-sm font-semibold text-gray-800 dark:text-gray-200">📄 {file.name} · {formatSize(file.size)}</p>
-              : <p className="text-sm text-gray-500">Drop an image or PDF here, or <span className="text-indigo-600 font-semibold">browse</span></p>}
-          <input ref={inputRef} type="file" accept="application/pdf,image/*" className="hidden" onChange={e => choose(e.target.files?.[0])} aria-label="Choose file" />
+            : file ? <p className="text-sm font-semibold text-gray-800 dark:text-gray-200">{fileIcon(resolveMimeType(file.type, file.name))} {file.name} · {formatSize(file.size)}</p>
+              : <p className="text-sm text-gray-500">Drop any file here (photo, PDF, Word, Excel…), or <span className="text-indigo-600 font-semibold">browse</span></p>}
+          <input ref={inputRef} type="file" className="hidden" onChange={e => choose(e.target.files?.[0])} aria-label="Choose file" />
         </div>
         <div>
           <label className={labelCls}>Name</label>

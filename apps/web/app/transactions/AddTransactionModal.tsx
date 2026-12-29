@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
+import { todayISO } from '@/components/ui';
+import BankChips from '@/app/import/BankChips';
+import BankAskDialog from '@/components/BankAskDialog';
 
 interface Category {
   id: string;
@@ -10,28 +13,38 @@ interface Category {
   icon: string;
 }
 
+type TxType = 'DEBIT' | 'CREDIT' | 'REFUND' | 'INVESTMENT';
+
 interface Props {
   categories: Category[];
+  initialType?: TxType; // e.g. /transactions?add=income opens with Income picked
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export default function AddTransactionModal({ categories, onClose, onSuccess }: Props) {
+export default function AddTransactionModal({ categories, initialType, onClose, onSuccess }: Props) {
   const { getToken } = useAuth();
 
-  const [type, setType] = useState<'DEBIT' | 'CREDIT' | 'REFUND' | 'INVESTMENT'>('DEBIT');
+  const [type, setType] = useState<TxType>(initialType ?? 'DEBIT');
   const [amount, setAmount] = useState('');
   const [merchant, setMerchant] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => todayISO());
+  const [bankId, setBankId] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [askBank, setAskBank] = useState(false); // "Which bank?" before saving with none
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!amount || !merchant || !date) return;
+    // No bank picked → ask first (forgetting means editing it later).
+    if (!bankId) { setAskBank(true); return; }
+    save(bankId);
+  }
 
+  async function save(bank: string | null) {
     setLoading(true);
     setError('');
 
@@ -46,25 +59,37 @@ export default function AddTransactionModal({ categories, onClose, onSuccess }: 
           date,
           categoryId: categoryId || undefined,
           description: description.trim() || undefined,
+          bankId: bank || undefined,
         }),
       });
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to add transaction.');
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Failed to add transaction.');
     } finally {
       setLoading(false);
     }
   }
 
   return (
+    <>
+    {askBank && (
+      <BankAskDialog
+        onPick={id => { setAskBank(false); setBankId(id); save(id); }}
+        onSkip={() => { setAskBank(false); save(null); }}
+        onCancel={() => setAskBank(false)}
+      />
+    )}
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: 'rgba(0,0,0,0.4)' }}
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-5"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add Transaction"
+        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -201,9 +226,17 @@ export default function AddTransactionModal({ categories, onClose, onSuccess }: 
               value={date}
               onChange={e => setDate(e.target.value)}
               required
-              max={new Date().toISOString().slice(0, 10)}
+              max={todayISO()}
               className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-violet-400"
             />
+          </div>
+
+          {/* Bank */}
+          <div>
+            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
+              Bank <span className="text-gray-300 dark:text-gray-600">(optional)</span>
+            </label>
+            <BankChips value={bankId} onChange={setBankId} disabled={loading} label="Bank" />
           </div>
 
           {/* Note */}
@@ -245,5 +278,6 @@ export default function AddTransactionModal({ categories, onClose, onSuccess }: 
         </form>
       </div>
     </div>
+    </>
   );
 }

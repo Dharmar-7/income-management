@@ -4,34 +4,14 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
+import { useToast } from '@/context/ToastContext';
+import TransactionPicker, { type PickerTx } from '@/components/TransactionPicker';
+import TransactionLinkField from './TransactionLinkField';
+import SavingModal from './SavingModal';
+import GoalsSection from './GoalsSection';
+import { typeLabel, type Platform, type Saving } from './savingsTypes';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
-
-interface Platform {
-  id: string;
-  name: string;
-  totalAdded: number;
-  note: string | null;
-  totalInvested: number;
-  totalCurrentValue: number;
-  balance: number;
-}
-
-interface Saving {
-  id: string;
-  name: string;
-  type: SavingType;
-  investedAmount: number;
-  charges: number;
-  currentValue: number;
-  netCost: number;
-  gainLoss: number;
-  gainPercent: number;
-  startDate: string;
-  maturityDate: string | null;
-  note: string | null;
-  platform: { id: string; name: string } | null;
-}
 
 interface SavingsSummary {
   totalInvested: number;
@@ -41,28 +21,6 @@ interface SavingsSummary {
   totalGainLoss: number;
   totalGainPercent: number;
   count: number;
-}
-
-type SavingType =
-  | 'POST_OFFICE' | 'FIXED_DEPOSIT' | 'RECURRING_DEPOSIT'
-  | 'STOCKS' | 'MUTUAL_FUNDS' | 'GOLD' | 'EPF' | 'NPS' | 'OTHER';
-
-// ─── Constants ──────────────────────────────────────────────────────────────────
-
-const SAVING_TYPE_OPTIONS: { value: SavingType; label: string; icon: string }[] = [
-  { value: 'POST_OFFICE',       label: 'Post Office (PPF/NSC/MIS)', icon: '📮' },
-  { value: 'FIXED_DEPOSIT',     label: 'Fixed Deposit',              icon: '🏦' },
-  { value: 'RECURRING_DEPOSIT', label: 'Recurring Deposit',          icon: '📅' },
-  { value: 'MUTUAL_FUNDS',      label: 'Mutual Funds / SIP',         icon: '📈' },
-  { value: 'STOCKS',            label: 'Stocks',                      icon: '💹' },
-  { value: 'GOLD',              label: 'Gold / SGB / ETF',            icon: '🥇' },
-  { value: 'EPF',               label: 'EPF',                         icon: '🏢' },
-  { value: 'NPS',               label: 'NPS',                         icon: '🛡️' },
-  { value: 'OTHER',             label: 'Other',                       icon: '📦' },
-];
-
-function typeLabel(type: SavingType) {
-  return SAVING_TYPE_OPTIONS.find(o => o.value === type) ?? { label: type, icon: '📦' };
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────────
@@ -77,35 +35,42 @@ function formatDate(d: string) {
   return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 // ─── Add Platform Modal ─────────────────────────────────────────────────────────
 
-function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (linked: boolean) => void }) {
   const { getToken } = useAuth();
   const [name, setName] = useState('');
   const [totalAdded, setTotalAdded] = useState('');
   const [note, setNote] = useState('');
+  const [linkedTx, setLinkedTx] = useState<PickerTx | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!name || !totalAdded) return;
+    const amount = parseFloat(totalAdded);
+    if (isNaN(amount) || amount <= 0) {
+      setError('Enter a valid positive amount.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
       const token = await getToken();
       await apiFetch('/savings/platforms', token!, {
         method: 'POST',
-        body: JSON.stringify({ name: name.trim(), totalAdded: parseFloat(totalAdded), note: note.trim() || undefined }),
+        body: JSON.stringify({
+          name: name.trim(),
+          totalAdded: amount,
+          note: note.trim() || undefined,
+          transactionId: linkedTx?.id, // the bank→wallet transfer → INVESTMENT
+        }),
       });
-      onSuccess();
+      onSuccess(!!linkedTx);
       onClose();
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to add platform.');
+    } catch (err) {
+      setError((err as Error)?.message ?? 'Failed to add platform.');
     } finally {
       setLoading(false);
     }
@@ -158,6 +123,15 @@ function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSucce
               className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
             />
           </div>
+          <TransactionLinkField
+            label="Link bank transfer (optional)"
+            value={linkedTx}
+            onChange={setLinkedTx}
+            suggestAmount={parseFloat(totalAdded) || undefined}
+            pickerTitle="Link the bank transfer"
+            pickerSubtitle="Money you moved from your bank into this wallet"
+            helpText="Pick the bank debit that funded this — it'll count as an investment, not an expense."
+          />
           {error && <p className="text-xs text-rose-500">{error}</p>}
           <div className="flex gap-3 pt-1">
             <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 dark:border-gray-600 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700">
@@ -195,8 +169,8 @@ function TopUpPlatformModal({ platform, onClose, onSuccess }: { platform: Platfo
       });
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to top up.');
+    } catch (err) {
+      setError((err as Error)?.message ?? 'Failed to top up.');
     } finally {
       setLoading(false);
     }
@@ -239,322 +213,14 @@ function TopUpPlatformModal({ platform, onClose, onSuccess }: { platform: Platfo
   );
 }
 
-// ─── Add Saving Modal ───────────────────────────────────────────────────────────
-
-function AddSavingModal({ platforms, onClose, onSuccess }: { platforms: Platform[]; onClose: () => void; onSuccess: () => void }) {
-  const { getToken } = useAuth();
-  const [name, setName] = useState('');
-  const [savingType, setSavingType] = useState<SavingType>('MUTUAL_FUNDS');
-  const [investedAmount, setInvestedAmount] = useState('');
-  const [charges, setCharges] = useState('0');
-  const [currentValue, setCurrentValue] = useState('');
-  const [startDate, setStartDate] = useState(todayISO);
-  const [maturityDate, setMaturityDate] = useState('');
-  const [platformId, setPlatformId] = useState('');
-  const [note, setNote] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  // When investedAmount or charges change, default currentValue to their sum
-  function handleInvestedChange(v: string) {
-    setInvestedAmount(v);
-    if (!currentValue) {
-      const invested = parseFloat(v) || 0;
-      const ch = parseFloat(charges) || 0;
-      setCurrentValue(String(invested + ch));
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name || !investedAmount || !currentValue || !startDate) return;
-    setLoading(true);
-    setError('');
-    try {
-      const token = await getToken();
-      await apiFetch('/savings', token!, {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          type: savingType,
-          investedAmount: parseFloat(investedAmount),
-          charges: parseFloat(charges) || 0,
-          currentValue: parseFloat(currentValue),
-          startDate,
-          maturityDate: maturityDate || undefined,
-          platformId: platformId || undefined,
-          note: note.trim() || undefined,
-        }),
-      });
-      onSuccess();
-      onClose();
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to add saving.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }} onClick={onClose}>
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Add Investment</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl">✕</button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Type chips */}
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Type</label>
-            <div className="flex flex-wrap gap-2">
-              {SAVING_TYPE_OPTIONS.map(opt => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setSavingType(opt.value)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                    savingType === opt.value
-                      ? 'bg-violet-600 text-white border-violet-600'
-                      : 'bg-white dark:bg-gray-700 text-gray-500 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-violet-300 hover:text-violet-600'
-                  }`}
-                >
-                  {opt.icon} {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Name */}
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Investment Name</label>
-            <input
-              type="text"
-              placeholder="e.g. Nifty 50 SIP, PPF, SGB 2025"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              required
-              maxLength={200}
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-
-          {/* Amounts row */}
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Invested (₹)</label>
-              <input
-                type="number"
-                min="0.01"
-                step="0.01"
-                placeholder="0.00"
-                value={investedAmount}
-                onChange={e => handleInvestedChange(e.target.value)}
-                required
-                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Charges (₹)</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder="0.00"
-                value={charges}
-                onChange={e => setCharges(e.target.value)}
-                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Current Value (₹)</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder="0.00"
-                value={currentValue}
-                onChange={e => setCurrentValue(e.target.value)}
-                required
-                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-              />
-            </div>
-          </div>
-
-          {/* Dates row */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Start Date</label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={e => setStartDate(e.target.value)}
-                required
-                max={todayISO()}
-                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
-                Maturity Date <span className="text-gray-300">(optional)</span>
-              </label>
-              <input
-                type="date"
-                value={maturityDate}
-                onChange={e => setMaturityDate(e.target.value)}
-                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-              />
-            </div>
-          </div>
-
-          {/* Platform (optional) */}
-          {platforms.length > 0 && (
-            <div>
-              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
-                Platform <span className="text-gray-300 dark:text-gray-600">(optional — deducts from platform balance)</span>
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPlatformId('')}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                    !platformId
-                      ? 'bg-violet-600 text-white border-violet-600'
-                      : 'bg-white dark:bg-gray-700 text-gray-500 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-violet-300'
-                  }`}
-                >
-                  No platform
-                </button>
-                {platforms.map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setPlatformId(p.id)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                      platformId === p.id
-                        ? 'bg-violet-600 text-white border-violet-600'
-                        : 'bg-white dark:bg-gray-700 text-gray-500 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-violet-300'
-                    }`}
-                  >
-                    {p.name} <span className="opacity-60">(bal {formatINR(p.balance)})</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Note */}
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
-              Note <span className="text-gray-300">(optional)</span>
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. Monthly ₹500 SIP"
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              maxLength={300}
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-
-          {error && <p className="text-xs text-rose-500">{error}</p>}
-
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 dark:border-gray-600 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700">
-              Cancel
-            </button>
-            <button type="submit" disabled={loading} className="flex-1 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50">
-              {loading ? 'Adding…' : 'Add Investment'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// ─── Edit Current Value Modal ───────────────────────────────────────────────────
-
-function EditSavingModal({ saving, onClose, onSuccess }: { saving: Saving; onClose: () => void; onSuccess: () => void }) {
-  const { getToken } = useAuth();
-  const [currentValue, setCurrentValue] = useState(String(saving.currentValue));
-  const [note, setNote] = useState(saving.note ?? '');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-    try {
-      const token = await getToken();
-      await apiFetch(`/savings/${saving.id}`, token!, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          currentValue: parseFloat(currentValue),
-          note: note.trim() || undefined,
-        }),
-      });
-      onSuccess();
-      onClose();
-    } catch (err: any) {
-      setError(err.message ?? 'Failed to update.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }} onClick={onClose}>
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Update {saving.name}</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl">✕</button>
-        </div>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Current Value (₹)</label>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={currentValue}
-              onChange={e => setCurrentValue(e.target.value)}
-              required
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Note <span className="text-gray-300">(optional)</span></label>
-            <input
-              type="text"
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              maxLength={300}
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-          {error && <p className="text-xs text-rose-500">{error}</p>}
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 dark:border-gray-600 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700">
-              Cancel
-            </button>
-            <button type="submit" disabled={loading} className="flex-1 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50">
-              {loading ? '…' : 'Update'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
 // ─── Main Component ─────────────────────────────────────────────────────────────
 
-export default function SavingsManager() {
+// `autoOpenAddGoal` (from /savings?add=goal, e.g. the Coach's "Add a goal")
+// opens the add-goal modal straight away.
+export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAddGoal?: boolean } = {}) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const [showAddPlatform, setShowAddPlatform] = useState(false);
   const [topUpPlatform, setTopUpPlatform] = useState<Platform | null>(null);
@@ -562,13 +228,44 @@ export default function SavingsManager() {
   const [editSaving, setEditSaving] = useState<Saving | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingPlatformId, setDeletingPlatformId] = useState<string | null>(null);
+  const [sipPickerSaving, setSipPickerSaving] = useState<Saving | null>(null);
+  const [contributingId, setContributingId] = useState<string | null>(null);
 
-  const invalidate = () => {
+  // `linkedTx`: a bank transaction was reclassified to INVESTMENT, so the
+  // transaction list (and its totals) changed too.
+  const invalidate = (linkedTx = false) => {
     queryClient.invalidateQueries({ queryKey: ['savings-summary'] });
     queryClient.invalidateQueries({ queryKey: ['savings-platforms'] });
     queryClient.invalidateQueries({ queryKey: ['savings-list'] });
+    queryClient.invalidateQueries({ queryKey: ['goals'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] }); // investments feed dashboard savings + net worth
+    if (linkedTx) queryClient.invalidateQueries({ queryKey: ['transactions'] });
   };
+
+  // POST one month's SIP, optionally linking its bank debit (reclassified to
+  // INVESTMENT server-side), and say which happened.
+  async function doContribute(s: Saving, transactionId: string | null) {
+    setContributingId(s.id);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ linkResult?: { transactionId: string | null; reclassified: boolean } }>(
+        `/savings/${s.id}/contribute`, token!,
+        { method: 'POST', body: JSON.stringify(transactionId ? { transactionId } : {}) },
+      );
+      const linked = !!res?.linkResult?.reclassified;
+      invalidate(linked);
+      toast.show(
+        linked
+          ? `Linked ✅ Added ${formatINR(s.sipAmount ?? 0)} to "${s.name}" and matched your bank debit — counted as an investment, not an expense.`
+          : `Added ✅ ${formatINR(s.sipAmount ?? 0)} to "${s.name}".`,
+        { type: 'success', durationMs: 5000 },
+      );
+    } catch (err) {
+      toast.show(`Could not add contribution: ${(err as Error)?.message ?? 'please try again.'}`, { type: 'error' });
+    } finally {
+      setContributingId(null);
+    }
+  }
 
   const { data: summary, isLoading: summaryLoading } = useQuery({
     queryKey: ['savings-summary'],
@@ -628,16 +325,30 @@ export default function SavingsManager() {
     <>
       {/* Modals */}
       {showAddPlatform && (
-        <AddPlatformModal onClose={() => setShowAddPlatform(false)} onSuccess={invalidate} />
+        <AddPlatformModal onClose={() => setShowAddPlatform(false)} onSuccess={linked => invalidate(linked)} />
       )}
       {topUpPlatform && (
-        <TopUpPlatformModal platform={topUpPlatform} onClose={() => setTopUpPlatform(null)} onSuccess={invalidate} />
+        <TopUpPlatformModal platform={topUpPlatform} onClose={() => setTopUpPlatform(null)} onSuccess={() => invalidate()} />
       )}
       {showAddSaving && (
-        <AddSavingModal platforms={platforms} onClose={() => setShowAddSaving(false)} onSuccess={invalidate} />
+        <SavingModal platforms={platforms} onClose={() => setShowAddSaving(false)} onSuccess={linked => invalidate(linked)} />
       )}
       {editSaving && (
-        <EditSavingModal saving={editSaving} onClose={() => setEditSaving(null)} onSuccess={invalidate} />
+        <SavingModal platforms={platforms} editing={editSaving} onClose={() => setEditSaving(null)} onSuccess={() => invalidate()} />
+      )}
+      {sipPickerSaving && (
+        <TransactionPicker
+          type="DEBIT"
+          suggestAmount={sipPickerSaving.sipAmount ?? undefined}
+          title="Add contribution — link a transaction"
+          subtitle={`${formatINR(sipPickerSaving.sipAmount ?? 0)} · ${sipPickerSaving.name}`}
+          onClose={() => setSipPickerSaving(null)}
+          onPick={tx => {
+            const saving = sipPickerSaving;
+            setSipPickerSaving(null);
+            void doContribute(saving, tx?.id ?? null);
+          }}
+        />
       )}
 
       <div className="space-y-8">
@@ -757,7 +468,7 @@ export default function SavingsManager() {
             </div>
           ) : savings.length === 0 ? (
             <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-8 text-center text-sm text-gray-400 dark:text-gray-500">
-              No investments yet. Click "+ Add Investment" to start tracking.
+              No investments yet. Click &ldquo;+ Add Investment&rdquo; to start tracking.
             </div>
           ) : (
             <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden">
@@ -801,12 +512,25 @@ export default function SavingsManager() {
                         </p>
                       </div>
 
+                      {/* Monthly SIP: one tap adds a month's contribution */}
+                      {s.sipAmount ? (
+                        <button
+                          onClick={() => setSipPickerSaving(s)}
+                          disabled={contributingId === s.id}
+                          className="mr-2 flex-shrink-0 text-xs font-semibold text-indigo-600 dark:text-indigo-300 px-2.5 py-1 rounded-full border border-indigo-200 dark:border-indigo-500/40 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 disabled:opacity-50"
+                          title="Add this month's contribution"
+                        >
+                          {contributingId === s.id ? '…' : `+ ${formatINR(s.sipAmount)}/mo`}
+                        </button>
+                      ) : null}
+
                       {/* Actions */}
-                      <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                         <button
                           onClick={() => setEditSaving(s)}
+                          aria-label={`Edit ${s.name}`}
                           className="text-xs text-violet-500 hover:text-violet-700 px-2 py-1 rounded-lg hover:bg-violet-50 dark:hover:bg-violet-900/30"
-                          title="Update value"
+                          title="Edit investment"
                         >
                           Edit
                         </button>
@@ -826,6 +550,9 @@ export default function SavingsManager() {
             </div>
           )}
         </div>
+
+        {/* ── Goals ─────────────────────────────────────────────────────── */}
+        <GoalsSection autoOpenAdd={autoOpenAddGoal} onChanged={() => invalidate()} />
       </div>
     </>
   );

@@ -3,9 +3,11 @@ import { redirect } from 'next/navigation';
 import AppNav from '@/components/AppNav';
 import SavingsManager from './SavingsManager';
 
-export default async function SavingsPage() {
+// ?add=goal (e.g. the Coach's "Add a goal") opens the add-goal modal.
+export default async function SavingsPage({ searchParams }: { searchParams: Promise<{ add?: string }> }) {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');
+  const { add } = await searchParams;
 
   return (
     <main className="min-h-screen">
@@ -17,7 +19,7 @@ export default async function SavingsPage() {
             Track your portfolio across platforms, mutual funds, post office, gold and more.
           </p>
         </div>
-        <SavingsManager />
+        <SavingsManager autoOpenAddGoal={add === 'goal'} />
       </div>
     </main>
   );

@@ -31,8 +31,9 @@ export function bankHex(value?: string | null) {
 const chip = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm border transition-colors disabled:opacity-60';
 const chipOff = 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700';
 
-export default function BankChips({ value, onChange, disabled }: {
+export default function BankChips({ value, onChange, disabled, label = 'Bank for this import' }: {
   value: string | null; onChange: (id: string | null) => void; disabled?: boolean;
+  label?: string; // accessible name of the chip group (other forms reuse this)
 }) {
   const { getToken } = useAuth();
   const qc = useQueryClient();
@@ -71,7 +72,7 @@ export default function BankChips({ value, onChange, disabled }: {
 
   return (
     <div>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Bank for this import">
+      <div className="flex flex-wrap gap-2" role="group" aria-label={label}>
         <button
           type="button"
           disabled={disabled}

@@ -9,6 +9,19 @@ export interface GuideSection { title: string; items: GuideItem[] }
 
 export const WEB_CHANGELOG: Release[] = [
   {
+    date: '2026-12-28',
+    title: '🧹 Fix names, a better Transactions page, and more of the app',
+    points: [
+      'Fix names & categories: open it from the 🧹 Fix names button on Transactions. Rename names that are just a UPI ID, merge duplicates, refile wrong categories, with ✨ suggestions and Undo. It works the same as in the app.',
+      'Transactions: filter by when, type, bank, category and where it came from, see what you spent and received for the current filters, and browse by day. Delete any transaction (with Undo), or press ☑ Select to tick several — Shift-click picks a range — and delete them together. Set a transaction’s bank, and add, rename or remove banks.',
+      'Savings: Goals are here. Add, edit and delete goals, and add money to them. Investments can be edited in full, have a monthly SIP, and can be linked to the bank payment that funded them.',
+      'Dashboard: Net Worth card, your streak and badges, and a birthday/anniversary surprise. Budgets: click a budget to change its amount; removing one now asks first.',
+      'Reports: ‹ › to move between months, and ↗ Share report. Settings: Appearance can now follow your computer (System), or stay Light or Dark. Calendar: delete an occasion straight from the list.',
+      'Documents take any file type up to 10 MB: Word, Excel, slides, text, zip and more. Files that can’t be previewed safely are offered as a download.',
+      'No more forgotten banks: adding a transaction or importing a statement without a bank now asks “Which bank?” first. To fix ones already saved, press ☑ Select on Transactions, tick them, and press 🏦 Set bank (with Undo).',
+    ],
+  },
+  {
     date: '2026-12-04',
     title: '📰 News, Jobs, ATS Check, statement import and alerts',
     points: [
@@ -57,14 +70,14 @@ export const WEB_GUIDE: GuideSection[] = [
     title: 'Everyday money',
     items: [
       { icon: '🏠', title: 'Dashboard', what: 'This month’s income, spending and savings, cash in hand, investments, charts, budgets, today’s habits and upcoming occasions.' },
-      { icon: '💳', title: 'Transactions', what: 'Every debit and credit. Add them by hand, search, filter, and tag each with a category and bank. When a bank SMS gave only a UPI ID, rename the transaction and keep “Remember this name” ticked: earlier and future payments from that UPI ID get the same name.' },
+      { icon: '💳', title: 'Transactions', what: 'Every debit and credit. Add them by hand, search, filter, and tag each with a category and bank. When a bank SMS gave only a UPI ID, rename the transaction and keep “Remember this name” ticked: earlier and future payments from that UPI ID get the same name. 🧹 Fix names cleans up many at once. To delete several, press ☑ Select, tick them (Shift-click picks a range) and press Delete — you get a few seconds to Undo. The same Select mode has 🏦 Set bank to fix the bank on many at once.' },
       { icon: '💵', title: 'Cash in hand', what: 'Tracks physical cash separately from bank money.', where: 'Add / Spend buttons on the dashboard cash card.' },
       { icon: '🏦', title: 'Bank balances', what: 'Your total bank balance. Type each bank’s balance once; Velora moves it forward with that bank’s transactions.', where: 'The 🏦 Bank chip, top-right of the dashboard.' },
       { icon: '🎯', title: 'Budgets', what: 'A monthly cap per category, and how much is left.', where: 'Money → Budgets' },
       { icon: '📅', title: 'Recurring', what: 'Bills, subscriptions, rent and salary on a schedule. Mark one paid and link the bank transaction so it isn’t counted twice.', where: 'Money → Recurring' },
       { icon: '🏦', title: 'Loans & EMIs', what: 'Each loan’s EMI, what you’ve paid and what’s left, with an EMI estimate when you add one.', where: 'Money → Loans & EMIs' },
       { icon: '🔄', title: 'Settlements', what: 'Money lent to or borrowed from people. Linked transactions stay out of your income and expenses.', where: 'Money → Settlements. A tab moves to History once paid; use ↩ Reopen there to undo the last return.' },
-      { icon: '📈', title: 'Savings & investments', what: 'SIPs, stocks, FDs, gold and platforms, with current value and gain or loss.', where: 'Money → Savings' },
+      { icon: '📈', title: 'Savings & investments', what: 'Savings goals, plus SIPs, stocks, FDs, gold and platforms, with current value and gain or loss.', where: 'Money → Savings' },
     ],
   },
   {
@@ -93,7 +106,7 @@ export const WEB_GUIDE: GuideSection[] = [
     items: [
       { icon: '🔥', title: 'Habits', what: 'Build daily habits and keep streaks. Click a box on the weekly board: ✅ done, then 🟡 partly, then empty.', where: 'Life → Habits, or tick today’s from the dashboard.' },
       { icon: '📅', title: 'Calendar', what: 'Birthdays, anniversaries, festivals and memorials, plus bills, EMIs and reminders for the next 60 days.', where: 'Life → Calendar' },
-      { icon: '🗂️', title: 'Documents', what: 'A private vault for insurance, IDs, warranties and receipts, with expiry warnings.', where: 'Life → Documents' },
+      { icon: '🗂️', title: 'Documents', what: 'A private vault for insurance, IDs, warranties and receipts (any file type), with expiry warnings.', where: 'Life → Documents' },
       { icon: '📝', title: 'Notes', what: 'Quick notes for anything you want to remember.', where: 'Life → Notes' },
     ],
   },

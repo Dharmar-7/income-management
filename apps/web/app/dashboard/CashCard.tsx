@@ -78,8 +78,8 @@ export default function CashCard() {
       invalidate();
       queryClient.invalidateQueries({ queryKey: ['transactions'] }); // cash payments mirror into transactions
       setMode('idle');
-    } catch (err: any) {
-      setError(err.message ?? 'Something went wrong.');
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Something went wrong.');
     } finally {
       setLoading(false);
     }

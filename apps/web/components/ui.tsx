@@ -48,14 +48,25 @@ export const cardCls =
   'bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-white/10 shadow-sm';
 
 // Centered modal; closes on backdrop click and Escape.
+// Open modals, oldest first. Escape closes only the top one, so a picker
+// opened over a form doesn't take the half-filled form down with it.
+const modalStack: symbol[] = [];
+
 export function Modal({ title, subtitle, onClose, children, wide }: {
   title: string; subtitle?: string; onClose: () => void; children: ReactNode; wide?: boolean;
 }) {
+  const [id] = useState(() => Symbol('modal'));
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    modalStack.push(id);
+    return () => { const i = modalStack.lastIndexOf(id); if (i >= 0) modalStack.splice(i, 1); };
+  }, [id]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === id) onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, id]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" onClick={onClose}>
       <div

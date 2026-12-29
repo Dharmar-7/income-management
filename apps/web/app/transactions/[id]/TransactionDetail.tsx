@@ -5,8 +5,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import CustomSelect from '@/components/CustomSelect';
 import { useToast } from '@/context/ToastContext';
+import { Chips, ConfirmDialog, type ConfirmData } from '@/components/ui';
+import BankChips, { bankHex } from '@/app/import/BankChips';
+import { CLEANUP_KEY } from '@income/core/cleanup';
 
 interface Category {
   id: string;
@@ -25,8 +27,11 @@ interface Transaction {
   description: string | null;
   source: string;
   upiId?: string | null; // the other side's UPI ID (bank SMS) — names can be remembered for it
+  bankId?: string | null;
   category: Category | null;
 }
+
+interface Bank { id: string; name: string; color: string }
 
 const TYPE_LABEL: Record<TxType, string> = {
   DEBIT: 'Expense',
@@ -47,11 +52,11 @@ const TYPE_COLOR: Record<TxType, string> = {
   REFUND: 'text-emerald-600',
   INVESTMENT: 'text-indigo-600',
 };
-const TYPE_OPTIONS = [
-  { value: 'DEBIT', label: 'Expense', icon: '💸' },
-  { value: 'CREDIT', label: 'Income', icon: '💰' },
-  { value: 'REFUND', label: 'Refund', icon: '↩️' },
-  { value: 'INVESTMENT', label: 'Investment', icon: '📊' },
+const TYPE_OPTIONS: { value: TxType; label: string }[] = [
+  { value: 'DEBIT', label: '💸 Expense' },
+  { value: 'CREDIT', label: '💰 Income' },
+  { value: 'REFUND', label: '↩️ Refund' },
+  { value: 'INVESTMENT', label: '📊 Investment' },
 ];
 
 function formatINR(amount: number) {
@@ -84,6 +89,8 @@ export default function TransactionDetail({ id }: { id: string }) {
   const [txType, setTxType] = useState<TxType>('DEBIT');
   const [isEditing, setIsEditing] = useState(false);
   const [rememberName, setRememberName] = useState(true);
+  const [bankId, setBankId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmData | null>(null);
   const toast = useToast();
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -95,6 +102,7 @@ export default function TransactionDetail({ id }: { id: string }) {
     setAmount(String(t.amount));
     setDate(t.date.slice(0, 10));
     setTxType(t.type);
+    setBankId(t.bankId ?? null);
     setFormError(null);
   }
 
@@ -119,6 +127,41 @@ export default function TransactionDetail({ id }: { id: string }) {
     },
   });
 
+  const { data: banks } = useQuery<Bank[]>({
+    queryKey: ['banks'],
+    queryFn: async () => apiFetch('/banks', (await getToken())!),
+    staleTime: 60 * 1000,
+  });
+  const bank = tx?.bankId ? (banks ?? []).find(b => b.id === tx.bankId) : undefined;
+
+  function askDelete() {
+    if (!tx) return;
+    setConfirm({
+      title: 'Delete transaction?',
+      icon: '🗑️',
+      message: tx.source !== 'MANUAL'
+        ? `“${tx.merchant}” will be deleted. This cannot be undone. If you import the same bank statement again, this transaction may come back.`
+        : `“${tx.merchant}” will be deleted. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await apiFetch(`/transactions/${id}`, (await getToken())!, { method: 'DELETE' });
+          queryClient.removeQueries({ queryKey: ['transaction', id] });
+          queryClient.invalidateQueries({ queryKey: ['transactions'] });
+          queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['tx-history'] });
+          queryClient.invalidateQueries({ queryKey: ['banks'] });
+          queryClient.invalidateQueries({ queryKey: CLEANUP_KEY });
+          toast.show('Transaction deleted', { type: 'success' });
+          router.push('/transactions');
+        } catch {
+          toast.show('Failed to delete transaction.', { type: 'error' });
+        }
+      },
+    });
+  }
+
   // Save mutation
   const mutation = useMutation({
     mutationFn: async (body: {
@@ -128,6 +171,7 @@ export default function TransactionDetail({ id }: { id: string }) {
       date?: string;
       categoryId?: string;
       description?: string;
+      bankId?: string;
       rememberName?: boolean;
     }) => {
       const token = await getToken();
@@ -149,6 +193,8 @@ export default function TransactionDetail({ id }: { id: string }) {
       queryClient.invalidateQueries({ queryKey: ['transaction', id] });
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['banks'] });
+      queryClient.invalidateQueries({ queryKey: CLEANUP_KEY });
       setIsEditing(false);
     },
   });
@@ -178,6 +224,7 @@ export default function TransactionDetail({ id }: { id: string }) {
       // '' clears the field on the backend (Uncategorized / no note)
       categoryId: selectedCategory,
       description: note,
+      bankId: bankId ?? '', // '' clears the bank
       ...(nameChanged && tx?.upiId && rememberName ? { rememberName: true } : {}),
     });
   }
@@ -241,6 +288,17 @@ export default function TransactionDetail({ id }: { id: string }) {
             <p className="font-medium mt-0.5 capitalize dark:text-white">{tx.source.toLowerCase().replace('_', ' ')}</p>
           </div>
           <div>
+            <p className="text-gray-400 dark:text-gray-500">Bank</p>
+            <p className="font-medium mt-0.5 dark:text-white flex items-center gap-1.5">
+              {bank ? (
+                <>
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: bankHex(bank.color) }} aria-hidden />
+                  {bank.name}
+                </>
+              ) : <span className="text-gray-400 font-normal">None</span>}
+            </p>
+          </div>
+          <div>
             <p className="text-gray-400 dark:text-gray-500">Note</p>
             <p className="font-medium mt-0.5 text-gray-700 dark:text-gray-300">
               {tx.description ?? <span className="text-gray-400 font-normal">None</span>}
@@ -267,11 +325,7 @@ export default function TransactionDetail({ id }: { id: string }) {
           <div className="space-y-4">
             <div>
               <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1">Type</label>
-              <CustomSelect
-                value={txType}
-                onChange={v => setTxType(v as TxType)}
-                options={TYPE_OPTIONS}
-              />
+              <Chips options={TYPE_OPTIONS} value={txType} onChange={setTxType} />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -329,15 +383,19 @@ export default function TransactionDetail({ id }: { id: string }) {
 
             <div>
               <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1">Category</label>
-              <CustomSelect
+              <Chips
                 value={selectedCategory}
-                onChange={v => setSelectedCategory(v)}
-                placeholder="Uncategorized"
+                onChange={setSelectedCategory}
                 options={[
-                  { value: '', label: 'Uncategorized', icon: '📦' },
-                  ...(categories ?? []).map(c => ({ value: c.id, label: c.name, icon: c.icon })),
+                  { value: '', label: '📦 Uncategorized' },
+                  ...(categories ?? []).map(c => ({ value: c.id, label: `${c.icon} ${c.name}` })),
                 ]}
               />
+            </div>
+
+            <div>
+              <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1">Bank</label>
+              <BankChips value={bankId} onChange={setBankId} label="Bank" />
             </div>
 
             <div>
@@ -378,10 +436,22 @@ export default function TransactionDetail({ id }: { id: string }) {
           </div>
         ) : (
           <p className="text-sm text-gray-400 dark:text-gray-500">
-            Click Edit to change the amount, merchant, date, type, category, or note.
+            Click Edit to change the amount, merchant, date, type, category, bank, or note.
           </p>
         )}
       </div>
+
+      {/* Delete */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={askDelete}
+          className="rounded-full border border-rose-200 dark:border-rose-900 px-4 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+        >
+          🗑️ Delete transaction
+        </button>
+      </div>
+      {confirm && <ConfirmDialog data={confirm} onClose={() => setConfirm(null)} />}
     </div>
   );
 }

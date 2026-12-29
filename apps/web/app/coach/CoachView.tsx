@@ -175,7 +175,7 @@ export default function CoachView() {
                 ) : (
                   <EmptyCard
                     text="No goals yet. Add one (with a target date) in Savings and we'll match it to the right kind of investment."
-                    action="Add a goal" href="/savings"
+                    action="Add a goal" href="/savings?add=goal#goals"
                   />
                 )}
               </div>

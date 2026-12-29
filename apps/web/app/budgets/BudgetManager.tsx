@@ -5,6 +5,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import CustomSelect from '@/components/CustomSelect';
+import { useToast } from '@/context/ToastContext';
+import { ConfirmDialog, type ConfirmData } from '@/components/ui';
+import EditBudgetModal from './EditBudgetModal';
 
 interface Category {
   id: string;
@@ -12,7 +15,7 @@ interface Category {
   icon: string;
 }
 
-interface BudgetWithProgress {
+export interface BudgetWithProgress {
   id: string;
   amount: number;
   month: number;
@@ -45,6 +48,9 @@ const MONTHS = [
 export default function BudgetManager() {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const [editing, setEditing] = useState<BudgetWithProgress | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmData | null>(null);
 
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -91,17 +97,32 @@ export default function BudgetManager() {
     },
   });
 
-  // Delete budget
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const token = await getToken();
-      return apiFetch(`/budgets/${id}`, token!, { method: 'DELETE' });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['budgets', month, year] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-    },
-  });
+  function invalidate() {
+    queryClient.invalidateQueries({ queryKey: ['budgets', month, year] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  }
+
+  // Delete budget — always asks first (as on the phone).
+  function confirmRemove(budget: BudgetWithProgress) {
+    setEditing(null);
+    setConfirm({
+      title: 'Delete this budget?',
+      icon: '🗑️',
+      confirmLabel: 'Delete',
+      destructive: true,
+      message: `The monthly limit for ${budget.category.name} will be removed. Your transactions stay untouched.`,
+      onConfirm: async () => {
+        try {
+          const token = await getToken();
+          await apiFetch(`/budgets/${budget.id}`, token!, { method: 'DELETE' });
+          invalidate();
+          toast.show(`Removed the ${budget.category.name} budget`, { type: 'success' });
+        } catch {
+          toast.show('Couldn’t remove the budget. Please try again.', { type: 'error' });
+        }
+      },
+    });
+  }
 
   function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -117,6 +138,8 @@ export default function BudgetManager() {
   // Categories that don't have a budget yet this month (to avoid duplicates in dropdown)
   const budgetedCategoryIds = new Set(data?.data.map(b => b.category.id) ?? []);
   const availableCategories = (categories ?? []).filter(c => !budgetedCategoryIds.has(c.id));
+  const overCount = data?.data.filter(b => b.percentUsed >= 100).length ?? 0;
+  const onTrackCount = data?.data.filter(b => b.percentUsed < 80).length ?? 0;
 
   return (
     <div className="space-y-4">
@@ -136,8 +159,11 @@ export default function BudgetManager() {
             value: String(y), label: String(y),
           }))}
         />
-        <span className="text-sm text-gray-400 dark:text-gray-500 ml-auto">
+        <span className="text-sm text-gray-400 dark:text-gray-500 ml-auto text-right">
           {data?.data.length ?? 0} budget{data?.data.length !== 1 ? 's' : ''} set
+          {!!data?.data.length && (
+            <span className="block text-xs">{onTrackCount} on track · {overCount} over budget</span>
+          )}
         </span>
       </div>
 
@@ -171,26 +197,31 @@ export default function BudgetManager() {
                 : 'bg-gradient-to-r from-emerald-400 to-teal-500';
 
               return (
-                <div key={budget.id} className="px-6 py-5">
-                  <div className="flex items-center gap-3 mb-3">
+                <div key={budget.id} className="relative px-6 py-5 hover:bg-gray-50/60 dark:hover:bg-white/5">
+                  {/* Remove sits on top of the card; clicking anywhere else edits it */}
+                  <button
+                    onClick={() => confirmRemove(budget)}
+                    aria-label={`Remove ${budget.category.name} budget`}
+                    className="absolute right-6 top-5 z-10 text-xs text-gray-300 dark:text-gray-600 hover:text-red-500 transition-colors cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditing(budget)}
+                    aria-label={`Edit ${budget.category.name} budget`}
+                    className="block w-full text-left cursor-pointer"
+                  >
+                  <div className="flex items-center gap-3 mb-3 pr-14">
                     <span className="text-lg">{budget.category.icon}</span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-gray-900 dark:text-white text-sm">
                           {budget.category.name}
                         </span>
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm text-gray-500 dark:text-gray-400">
-                            {formatINR(budget.spent)} of {formatINR(budget.amount)}
-                          </span>
-                          <button
-                            onClick={() => deleteMutation.mutate(budget.id)}
-                            disabled={deleteMutation.isPending}
-                            className="text-xs text-gray-300 dark:text-gray-600 hover:text-red-500 transition-colors cursor-pointer"
-                          >
-                            Remove
-                          </button>
-                        </div>
+                        <span className="text-sm text-gray-500 dark:text-gray-400">
+                          {formatINR(budget.spent)} of {formatINR(budget.amount)}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -211,6 +242,7 @@ export default function BudgetManager() {
                     </span>
                     <span>{Math.round(budget.percentUsed)}% used</span>
                   </div>
+                  </button>
                 </div>
               );
             })}
@@ -278,6 +310,16 @@ export default function BudgetManager() {
           </div>
         </form>
       )}
+
+      {editing && (
+        <EditBudgetModal
+          budget={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); invalidate(); toast.show(`Updated the ${editing.category.name} budget`, { type: 'success' }); }}
+          onDelete={() => confirmRemove(editing)}
+        />
+      )}
+      {confirm && <ConfirmDialog data={confirm} onClose={() => setConfirm(null)} />}
     </div>
   );
 }

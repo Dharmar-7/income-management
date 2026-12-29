@@ -6,6 +6,10 @@ import MonthlyChart from './MonthlyChart';
 import CategoryChart from './CategoryChart';
 import BudgetProgress from './BudgetProgress';
 import SavingsCard from './SavingsCard';
+import DashboardGreeting from './DashboardGreeting';
+import NetWorthCard from './NetWorthCard';
+import ProgressCard from './ProgressCard';
+import Celebration from './Celebration';
 import AppNav from '@/components/AppNav';
 import BankBalanceChip from '@/components/BankBalanceChip';
 import HabitsTodayCard from '@/components/HabitsTodayCard';
@@ -21,15 +25,12 @@ export default async function DashboardPage() {
   return (
     <main className="min-h-screen">
       <AppNav />
+      {/* Confetti + a wish on your own birthday / anniversary (once a day) */}
+      <Celebration firstName={user?.firstName ?? null} />
 
       <div className="max-w-6xl mx-auto px-6 py-8 space-y-8">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-              Welcome back, {user?.firstName ?? 'there'}!
-            </h2>
-            <p className="text-gray-500 dark:text-gray-400 mt-1">Here&apos;s your financial summary for this month.</p>
-          </div>
+          <DashboardGreeting firstName={user?.firstName ?? null} />
           {/* Same place as on the phone: top-right of Home */}
           <BankBalanceChip />
         </div>
@@ -42,6 +43,9 @@ export default async function DashboardPage() {
 
         {/* Summary cards — income, expenses, savings */}
         <SummaryCards />
+
+        {/* Net worth (cash + investments) with its monthly trend */}
+        <NetWorthCard />
 
         {/* Cash in Hand + Investments row */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -58,6 +62,9 @@ export default async function DashboardPage() {
 
         {/* Budget progress */}
         <BudgetProgress />
+
+        {/* Streak + badges, and the way into full reports */}
+        <ProgressCard />
       </div>
     </main>
   );

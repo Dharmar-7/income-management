@@ -185,7 +185,7 @@ describe('Documents', () => {
     wrap(<DocumentsManager />);
     expect(await screen.findByText('Aadhaar')).toBeInTheDocument();
     expect(screen.getByText(/1 document expired or expiring within 30 days: Car insurance/)).toBeInTheDocument();
-    expect(screen.getByText('244 KB · added 1 Nov')).toBeInTheDocument();
+    expect(screen.getByText('PDF · 244 KB · added 1 Nov')).toBeInTheDocument();
   });
 
   it('rejects files over 10 MB before uploading', async () => {
@@ -211,6 +211,66 @@ describe('Documents', () => {
     expect(bodyOf('POST', '/documents')).toMatchObject({
       name: 'policy', category: 'Insurance', mimeType: 'application/pdf', dataBase64: btoa('%PDF-1.4'),
     });
+  });
+
+  it('accepts any file type, guessing the type from the extension when the browser gives none', async () => {
+    route({ '/documents': [], 'POST /documents': {} });
+    wrap(<DocumentsManager />);
+    fireEvent.click(await screen.findByText('＋ Add document'));
+    expect(screen.getByLabelText('Choose file')).not.toHaveAttribute('accept');
+    const docx = new File(['PK..'], 'Rent agreement.docx', { type: '' });
+    fireEvent.change(screen.getByLabelText('Choose file'), { target: { files: [docx] } });
+    expect(screen.getByText(/Rent agreement\.docx/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save document'));
+    expect(await screen.findByText('Saved “Rent agreement”')).toBeInTheDocument();
+    expect(bodyOf('POST', '/documents')).toMatchObject({
+      name: 'Rent agreement',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+  });
+
+  it('rejects an empty file', async () => {
+    route({ '/documents': [] });
+    wrap(<DocumentsManager />);
+    fireEvent.click(await screen.findByText('＋ Add document'));
+    const empty = new File([], 'blank.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByLabelText('Choose file'), { target: { files: [empty] } });
+    expect(screen.getByText('That file is empty.')).toBeInTheDocument();
+  });
+
+  it('labels other file types and never opens unsafe ones in a new tab', async () => {
+    const zip = { id: 'd3', name: 'Tax papers', category: 'Other', mimeType: 'application/zip', size: 4096, note: null, expiresAt: null, createdAt: '2026-11-02' };
+    const html = { id: 'd4', name: 'Receipt page', category: 'Receipt', mimeType: 'text/html', size: 2048, note: null, expiresAt: null, createdAt: '2026-11-02' };
+    route({
+      '/documents/d4': { ...html, dataUri: 'data:text/html;base64,' + btoa('<script>alert(1)</script>') },
+      '/documents': [zip, html],
+    });
+    const created: Blob[] = [];
+    (URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b: Blob) => { created.push(b); return 'blob:x'; };
+    (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
+    wrap(<DocumentsManager />);
+    expect(await screen.findByText(/Archive · 4 KB/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Receipt page'));
+    expect(await screen.findByText('Download')).toHaveAttribute('download', 'Receipt page.html');
+    expect(screen.queryByText('Open in new tab')).not.toBeInTheDocument();
+    expect(created[created.length - 1].type).toBe('application/octet-stream');
+  });
+
+  it('treats a padded SVG type as unsafe and copes with a comma in the stored type', async () => {
+    const svg = { id: 'd5', name: 'Logo', category: 'Other', mimeType: 'image/svg+xml ', size: 100, note: null, expiresAt: null, createdAt: '2026-11-02' };
+    route({
+      '/documents/d5': { ...svg, dataBase64: btoa('<svg onload="alert(1)"/>'), dataUri: 'data:image/svg+xml ,x;base64,' + btoa('<svg/>') },
+      '/documents': [svg],
+    });
+    const created: Blob[] = [];
+    (URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b: Blob) => { created.push(b); return 'blob:y'; };
+    (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
+    wrap(<DocumentsManager />);
+    fireEvent.click(await screen.findByText('Logo'));
+    expect(await screen.findByText('Download')).toBeInTheDocument();
+    expect(screen.queryByText('Open in new tab')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Logo' })).not.toBeInTheDocument();
+    expect(created[created.length - 1].type).toBe('application/octet-stream');
   });
 });
 

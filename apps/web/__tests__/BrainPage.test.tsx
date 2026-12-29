@@ -64,7 +64,8 @@ const transactions = [
   ...[1, 2, 3].flatMap(m => [
     tx('Salary', 100000, at(m, 1), 'CREDIT'),
     tx('House rent', 20000, at(m, 3), 'DEBIT', 'rent'),
-    tx('Netflix', 649, at(m, 10), 'DEBIT', 'subs'),
+    // Day 20, not earlier: the last charge must be under 45 days old on ANY day the test runs.
+    tx('Netflix', 649, at(m, 20), 'DEBIT', 'subs'),
     tx('Swiggy', 3000, at(m, 15), 'DEBIT', 'food'),
   ]),
 ];

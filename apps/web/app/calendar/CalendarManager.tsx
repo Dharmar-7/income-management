@@ -121,18 +121,28 @@ export default function CalendarManager() {
   }
 
   const occasionRow = (o: Occasion) => (
-    <button key={o.id} onClick={() => setForm({ editing: o })} className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-white/5">
-      <span className="text-xl">{o.icon}</span>
-      <span className="flex-1 min-w-0">
-        <span className="block font-semibold text-gray-900 dark:text-white truncate">{o.title}</span>
-        <span className="block text-xs text-gray-500">
-          {untilLabel(o.daysUntil)}
-          {o.type === 'BIRTHDAY' && o.turning > 0 ? ` · turning ${o.turning}` : ''}
-          {o.isSelf ? ' · you' : o.personName ? ` · ${o.personName}` : ''}
+    <div key={o.id} className="flex items-center hover:bg-gray-50 dark:hover:bg-white/5">
+      <button onClick={() => setForm({ editing: o })} className="flex-1 min-w-0 flex items-center gap-3 pl-4 py-3 text-left">
+        <span className="text-xl">{o.icon}</span>
+        <span className="flex-1 min-w-0">
+          <span className="block font-semibold text-gray-900 dark:text-white truncate">{o.title}</span>
+          <span className="block text-xs text-gray-500">
+            {untilLabel(o.daysUntil)}
+            {o.type === 'BIRTHDAY' && o.turning > 0 ? ` · turning ${o.turning}` : ''}
+            {o.isSelf ? ' · you' : o.personName ? ` · ${o.personName}` : ''}
+          </span>
         </span>
-      </span>
-      <span className="text-xs text-gray-400">{new Date(o.nextOccurrence).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
-    </button>
+        <span className="text-xs text-gray-400">{new Date(o.nextOccurrence).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+      </button>
+      <button
+        onClick={() => remove(o)}
+        aria-label={`Delete ${o.title}`}
+        title="Delete"
+        className="px-4 py-3 text-base opacity-60 hover:opacity-100"
+      >
+        🗑️
+      </button>
+    </div>
   );
 
   const soon = occasions.filter(o => o.daysUntil <= 30);

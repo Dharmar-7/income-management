@@ -150,7 +150,7 @@ describe('Investment Coach', () => {
     route({ '/savings': [], '/loans': [], '/goals': [] });
     wrap(<CoachView />);
     expect((await screen.findByText('Open Savings')).closest('a')).toHaveAttribute('href', '/savings');
-    expect(screen.getByText('Add a goal').closest('a')).toHaveAttribute('href', '/savings');
+    expect(screen.getByText('Add a goal').closest('a')).toHaveAttribute('href', '/savings?add=goal#goals');
   });
 });
 
