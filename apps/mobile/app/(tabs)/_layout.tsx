@@ -47,6 +47,7 @@ export default function TabLayout() {
       <Tabs.Screen name="notifications" options={{ title: 'Notifications' }} />
       <Tabs.Screen name="saved"        options={{ title: 'Saved'         }} />
       <Tabs.Screen name="watchlist"    options={{ title: 'Watchlist'     }} />
+      <Tabs.Screen name="cleanup"      options={{ title: 'Fix names'     }} />
     </Tabs>
   );
 }

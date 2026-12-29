@@ -16,6 +16,7 @@ import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import BankPickerField from '@/components/BankPickerField';
+import BankAskModal from '@/components/BankAskModal';
 import { useTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import type { Theme } from '@/lib/theme';
@@ -76,6 +77,7 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
   const [showCategories, setShowCategories] = useState(false);
   const [loading, setLoading] = useState(false);
   const [rememberName, setRememberName] = useState(true);
+  const [askBank, setAskBank] = useState(false); // "Which bank?" before saving a new one with none
   const toast = useToast();
   const nameChanged = !!editing && merchant.trim() !== '' && merchant.trim() !== editing.merchant;
 
@@ -115,7 +117,8 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
     onClose();
   }
 
-  async function handleSubmit() {
+  // bankOverride: the bank just tapped in "Which bank?"; skipBankAsk: "Save without a bank".
+  async function handleSubmit(bankOverride?: string, skipBankAsk = false) {
     if (!amount || !merchant || !date) {
       setAlertInfo({ title: 'Missing fields', message: 'Amount, merchant, and date are required.' });
       return;
@@ -128,6 +131,13 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
     // Basic date validation
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setAlertInfo({ title: 'Invalid date', message: 'Enter date as YYYY-MM-DD.' });
+      return;
+    }
+
+    // New transaction with no bank → ask first (forgetting means editing it later).
+    const chosenBank = bankOverride ?? bankId;
+    if (!isEdit && !chosenBank && !skipBankAsk) {
+      setAskBank(true);
       return;
     }
 
@@ -168,7 +178,7 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
             type: txType,
             date,
             categoryId: categoryId || undefined,
-            bankId: bankId || undefined,
+            bankId: chosenBank || undefined,
             description: description.trim() || undefined,
           }),
         });
@@ -374,7 +384,7 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
             {/* Submit */}
             <TouchableOpacity
               style={[styles.submitBtn, loading && { opacity: 0.6 }]}
-              onPress={handleSubmit}
+              onPress={() => handleSubmit()}
               disabled={loading}
             >
               {loading
@@ -388,6 +398,12 @@ export default function AddTransactionSheet({ visible, categories, onClose, onSu
       </View>
     </Modal>
 
+    <BankAskModal
+      visible={askBank}
+      onPick={id => { setAskBank(false); setBankId(id); handleSubmit(id); }}
+      onSkip={() => { setAskBank(false); handleSubmit(undefined, true); }}
+      onCancel={() => setAskBank(false)}
+    />
     <AppAlert
       visible={alertInfo !== null}
       title={alertInfo?.title ?? ''}

@@ -17,10 +17,12 @@ import { hMedium } from '@/lib/haptics';
 const THRESHOLD = 96; // px of leftward travel that commits the delete
 
 export default function SwipeRow({
-  children, onDelete, actionLabel = 'Delete', style,
+  children, onDelete, actionLabel = 'Delete', style, disabled = false,
 }: {
   children: ReactNode;
   onDelete: () => void;
+  /** Turn the swipe off (e.g. while the list is in multi-select mode). */
+  disabled?: boolean;
   actionLabel?: string;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -34,7 +36,7 @@ export default function SwipeRow({
       PanResponder.create({
         // Let taps through; only claim the gesture once it's a real horizontal drag.
         onMoveShouldSetPanResponder: (_e, g) =>
-          g.dx < -8 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+          !disabled && g.dx < -8 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
         onPanResponderMove: (_e, g) => {
           const dx = Math.min(0, g.dx); // left-only
           translateX.setValue(Math.max(dx, -140));
@@ -55,7 +57,7 @@ export default function SwipeRow({
           Animated.spring(translateX, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
         },
       }),
-    [onDelete, translateX],
+    [onDelete, translateX, disabled],
   );
 
   return (

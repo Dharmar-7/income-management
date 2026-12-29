@@ -13,6 +13,51 @@ export interface Release { date: string; title: string; points: string[] }
 
 export const CHANGELOG: Release[] = [
   {
+    date: '2026-12-28',
+    title: '🏦 No more forgotten banks',
+    points: [
+      'If you add a transaction or import a statement without picking a bank, Velora now asks “Which bank?” first. Tap a bank to save with it, or choose Save without a bank.',
+      'Already have transactions with no bank (or the wrong one)? Long-press one on Transactions, tick the rest, and tap 🏦 Set bank to fix them all at once — with Undo.',
+    ],
+  },
+  {
+    date: '2026-12-28',
+    title: '💳 A cleaner Transactions screen',
+    points: [
+      'All the filters now live in one ⚙︎ Filters sheet: when (this month, last month, last 3 months, this year), type, bank, category, where it came from, and sort (newest, oldest, biggest, smallest). Active filters show as chips you can tap ✕ on.',
+      'A summary at the top shows what you spent and received for whatever is on screen, and how many transactions that is.',
+      'Transactions are grouped by day (Today, Yesterday, Mon 22 Dec…) with each day’s total, and the list keeps loading as you scroll — no more Next page buttons.',
+      'Cleaner rows. Swipe a row left to delete it, with Undo. Long-press a row to select several, then delete them all at once — one Undo brings them all back.',
+    ],
+  },
+  {
+    date: '2026-12-28',
+    title: '🗂️ Documents take any file',
+    points: [
+      'Documents now accept any file type, not just PDFs and photos: Word, Excel, slides, text, zip and more (up to 10 MB).',
+      'Each document shows what kind of file it is, and opens in a matching app on your phone.',
+    ],
+  },
+  {
+    date: '2026-12-28',
+    title: '🧹 Fix names & categories',
+    points: [
+      'New: Transactions → 🧹 Fix names. It lists every name in your transactions and puts the ones that look wrong first: a UPI ID or “UPI Payment” instead of a name, no real category, or one name filed under different categories.',
+      'Fix a whole name in one go: rename it, pick a category, or rename it to a name you already have to merge the two. A ✨ suggestion files it in one tap.',
+      'Shared labels like “UPI Payment” cover different people, so you tick the entries that belong together and fix just those.',
+      'Tick “Use this for future bank SMS” and new SMS from that UPI ID or name get your name and category automatically. Every fix has an Undo.',
+    ],
+  },
+  {
+    date: '2026-12-06',
+    title: '🧩 LeetCode Journey',
+    points: [
+      'Every LeetCode problem I’ve solved, with my own code, its time and space complexity, and an animated step-by-step replay.',
+      'Three tabs: Problems, Patterns (one clear page per pattern, with when to use it, a template and a demo) and Review (redo queue and common mistakes).',
+      'Phone: More → Life → 🧩 LeetCode. Website: Life → LeetCode Journey.',
+    ],
+  },
+  {
     date: '2026-12-04',
     title: '🏷️ Better names for bank SMS payments',
     points: [
@@ -271,7 +316,7 @@ export const GUIDE: GuideSection[] = [
   {
     title: 'Everyday money',
     items: [
-      { icon: '💳', title: 'Transactions', what: 'Every debit and credit. Add them by hand or import a statement, then tag each with a category and bank.' },
+      { icon: '💳', title: 'Transactions', what: 'Every debit and credit. Add them by hand or import a statement, then tag each with a category and bank. Use ⚙︎ Filters to narrow by date, type, bank, category or source; swipe a row left to delete it (with Undo), or long-press to select several and delete them together or 🏦 Set bank on all of them (both with Undo). Saving without a bank asks “Which bank?” first. Tap 🧹 Fix names to clean up names that are UPI IDs, entries with no category, or one name filed under different categories — a whole name at a time, with Undo.' },
       { icon: '💵', title: 'Cash in Hand', what: 'Tracks physical cash separately from bank money.', how: 'Use the Add / Spend buttons on the Home cash card.' },
       { icon: '🎯', title: 'Budgets', what: 'Set a monthly cap per category and watch how much is left.' },
       { icon: '🔄', title: 'Recurring', what: 'Log repeating bills, EMIs and subscriptions so they’re expected, not surprises.' },
@@ -307,7 +352,7 @@ export const GUIDE: GuideSection[] = [
       { icon: '📰', title: 'News', what: 'Finance, tech and science headlines in plain language. Tap one to read the full story inside Velora, as clean text without ads or pop-ups.', how: 'Use the search box to sweep every feed for a company, ticker or topic. Paywalled stories show what’s available plus a button to open the original.' },
       { icon: '🔖', title: 'Saved', what: 'Bookmarked jobs and articles, plus an Applied tab that tracks your job applications through Applied → Interviewing → Offer/Rejected.', how: 'Tap ☆ to save; tap “Mark applied” on a job to track it.' },
       { icon: '📝', title: 'Notes', what: 'Quick notes for anything you want to remember.' },
-      { icon: '🗂️', title: 'Documents', what: 'A private vault for receipts, statements and important files.' },
+      { icon: '🗂️', title: 'Documents', what: 'A private vault for receipts, statements and important files — any file type up to 10 MB.' },
     ],
   },
   {

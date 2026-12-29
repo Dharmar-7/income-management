@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 import BankPickerField from '@/components/BankPickerField';
+import BankAskModal from '@/components/BankAskModal';
 
 export interface ParsedRow {
   date: string;
@@ -55,6 +56,7 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
   const [items, setItems] = useState<EditRow[]>([]);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [bankId, setBankId] = useState<string | null>(null);
+  const [askBank, setAskBank] = useState(false); // "Which bank?" when importing with none picked
 
   // Seed the editable list each time a fresh set of parsed rows arrives.
   useEffect(() => {
@@ -70,11 +72,19 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...p } : it)));
   }
 
-  function commit() {
+  // bankOverride: the bank just tapped in "Which bank?"; skipBankAsk: "Save without a bank".
+  function commit(bankOverride?: string, skipBankAsk = false) {
     const chosen: CommitRow[] = items
       .filter((i) => i.include)
       .map(({ include, balance, ...r }) => r);
-    if (chosen.length > 0) onConfirm(chosen, bankId);
+    if (chosen.length === 0) return;
+    const chosenBank = bankOverride ?? bankId;
+    // A whole statement without a bank is painful to fix row by row — ask first.
+    if (!chosenBank && !skipBankAsk) {
+      setAskBank(true);
+      return;
+    }
+    onConfirm(chosen, chosenBank);
   }
 
   return (
@@ -176,7 +186,7 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
 
           <TouchableOpacity
             style={[s.importBtn, (committing || selectedCount === 0) && { opacity: 0.6 }]}
-            onPress={commit}
+            onPress={() => commit()}
             disabled={committing || selectedCount === 0}
           >
             {committing
@@ -185,6 +195,13 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
           </TouchableOpacity>
         </View>
       </View>
+      <BankAskModal
+        visible={askBank}
+        count={selectedCount}
+        onPick={(id) => { setAskBank(false); setBankId(id); commit(id); }}
+        onSkip={() => { setAskBank(false); commit(undefined, true); }}
+        onCancel={() => setAskBank(false)}
+      />
     </Modal>
   );
 }

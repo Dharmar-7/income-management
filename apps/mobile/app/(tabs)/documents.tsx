@@ -13,6 +13,7 @@ import AddDocumentSheet from '@/components/AddDocumentSheet';
 import AppAlert from '@/components/AppAlert';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { downloadName, fileIcon, GENERIC_MIME, fileKindLabel, isPreviewableImage } from '@income/core/fileTypes';
 
 interface DocMeta {
   id: string;
@@ -108,26 +109,28 @@ export default function DocumentsScreen() {
     },
   });
 
-  // PDFs (and other non-image files) can't render inline — hand them to the
+  // PDFs, Word/Excel and every other non-image file can't render inline — hand them to the
   // phone's own viewer instead: write the bytes to a cache file, then fire an
   // Android VIEW intent with a content:// URI.
   async function openExternally(doc: DocMeta & { dataUri: string }) {
     try {
       const base64 = doc.dataUri.split(',')[1] ?? '';
-      const ext = doc.mimeType === 'application/pdf' ? 'pdf' : (doc.name.split('.').pop() || 'bin');
-      const path = `${FileSystem.cacheDirectory}open-${doc.id}.${ext}`;
+      // Keep a real extension on the cache file — Android picks the viewer app partly by it.
+      const ext = downloadName(doc.name, doc.mimeType).split('.').pop() || 'bin';
+      const path = `${FileSystem.cacheDirectory}open-${doc.id}.${ext.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin'}`;
       await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
       if (Platform.OS !== 'android') throw new Error('unsupported');
       const contentUri = await FileSystem.getContentUriAsync(path);
       await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
         data: contentUri,
         flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
-        type: doc.mimeType,
+        // A generic binary type makes Android find no viewer; let it pick by extension instead.
+        type: doc.mimeType === GENERIC_MIME ? '*/*' : doc.mimeType,
       });
     } catch {
       setAlertData({
         title: 'Could not open',
-        message: 'No app on this phone can open this file. Try installing a PDF viewer like Google Drive.',
+        message: `No app on this phone can open this ${fileKindLabel(doc.mimeType).toLowerCase()}. Try installing one that can (Google Drive opens most files).`,
       });
     }
   }
@@ -195,11 +198,11 @@ export default function DocumentsScreen() {
                     const exp = expiryInfo(d.expiresAt);
                     return (
                       <TouchableOpacity key={d.id} style={[styles.row, i > 0 && styles.rowBorder]} activeOpacity={0.7} onPress={() => setViewId(d.id)}>
-                        <Text style={styles.rowIcon}>{d.mimeType.startsWith('image') ? '🖼️' : '📄'}</Text>
+                        <Text style={styles.rowIcon}>{fileIcon(d.mimeType)}</Text>
                         <View style={{ flex: 1 }}>
                           <Text style={styles.rowName} numberOfLines={1}>{d.name}</Text>
                           <Text style={styles.rowMeta}>
-                            {formatSize(d.size)}
+                            {fileKindLabel(d.mimeType)} · {formatSize(d.size)}
                             {exp ? '  ·  ' : ''}
                             {exp ? <Text style={exp.urgent ? styles.expUrgent : styles.expOk}>{exp.text}</Text> : null}
                           </Text>
@@ -231,15 +234,15 @@ export default function DocumentsScreen() {
           </TouchableOpacity>
           {viewQuery.isLoading || !viewQuery.data ? (
             <ActivityIndicator color="#fff" />
-          ) : viewQuery.data.mimeType.startsWith('image') ? (
+          ) : isPreviewableImage(viewQuery.data.mimeType) ? (
             <Image source={{ uri: viewQuery.data.dataUri }} style={styles.viewerImage} resizeMode="contain" />
           ) : (
             <View style={styles.viewerDoc}>
-              <Text style={{ fontSize: 48 }}>📄</Text>
+              <Text style={{ fontSize: 48 }}>{fileIcon(viewQuery.data.mimeType)}</Text>
               <Text style={styles.viewerDocName}>{viewQuery.data.name}</Text>
               <TouchableOpacity style={styles.viewerOpenBtn} onPress={() => openExternally(viewQuery.data!)}>
                 <Text style={styles.viewerOpenText}>
-                  {viewQuery.data.mimeType === 'application/pdf' ? 'Open PDF' : 'Open file'}
+                  {viewQuery.data.mimeType === 'application/pdf' ? 'Open PDF' : `Open ${fileKindLabel(viewQuery.data.mimeType).toLowerCase()}`}
                 </Text>
               </TouchableOpacity>
               <Text style={styles.viewerDocHint}>Opens in your phone’s viewer app.</Text>

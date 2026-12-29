@@ -14,6 +14,7 @@ import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { defaultDocName, fileIcon, fileKindLabel, isPreviewableImage, resolveMimeType } from '@income/core/fileTypes';
 
 const CATEGORIES = ['Insurance', 'ID', 'Vehicle', 'Warranty', 'Receipt', 'Other'];
 
@@ -27,6 +28,7 @@ interface Picked {
   base64: string;
   mimeType: string;
   uri: string;
+  fileName?: string;
 }
 
 export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props) {
@@ -72,23 +74,28 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
     if (!res.canceled) takeAsset(res.assets[0]);
   }
 
-  // Pick any file (PDF or image) from the phone's file manager / Downloads.
+  // Pick ANY file (PDF, Word, Excel, photo, zip…) from the phone's files / Downloads.
   async function pickFile() {
     const res = await DocumentPicker.getDocumentAsync({
-      type: ['application/pdf', 'image/*'],
+      type: '*/*',
       copyToCacheDirectory: true,
     });
     if (res.canceled) return;
     const file = res.assets[0];
     if (!file) return;
     if (file.size && file.size > 10 * 1024 * 1024) {
-      setAlertInfo({ title: 'File too large', message: 'Maximum size is 10 MB. Try a compressed PDF or a photo instead.' });
+      setAlertInfo({ title: 'File too large', message: 'Maximum size is 10 MB. Try a smaller or compressed file.' });
+      return;
+    }
+    if (file.size === 0) {
+      setAlertInfo({ title: 'Empty file', message: 'That file has nothing in it. Pick another one.' });
       return;
     }
     const base64 = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
-    setPicked({ base64, mimeType: file.mimeType ?? 'application/pdf', uri: file.uri });
+    const mimeType = resolveMimeType(file.mimeType, file.name);
+    setPicked({ base64, mimeType, uri: file.uri, fileName: file.name });
     // Prefer the real filename over the generated guess.
-    if (!name && file.name) setName(file.name.replace(/\.[^.]+$/, ''));
+    if (!name && file.name) setName(defaultDocName(file.name, mimeType));
   }
 
   async function handleSubmit() {
@@ -133,15 +140,16 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
               {/* Pick / preview */}
               {picked ? (
-                picked.mimeType.startsWith('image') ? (
+                isPreviewableImage(picked.mimeType) ? (
                   <TouchableOpacity onPress={pickGallery} activeOpacity={0.8}>
                     <Image source={{ uri: picked.uri }} style={styles.preview} resizeMode="cover" />
                     <Text style={styles.replaceHint}>Tap image to replace</Text>
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity onPress={pickFile} activeOpacity={0.8} style={styles.filePreview}>
-                    <Text style={{ fontSize: 36 }}>📄</Text>
-                    <Text style={styles.filePreviewText}>PDF attached</Text>
+                    <Text style={{ fontSize: 36 }}>{fileIcon(picked.mimeType)}</Text>
+                    <Text style={styles.filePreviewText} numberOfLines={1}>{picked.fileName ?? `${fileKindLabel(picked.mimeType)} attached`}</Text>
+                    <Text style={styles.replaceHint}>{fileKindLabel(picked.mimeType)}</Text>
                     <Text style={styles.replaceHint}>Tap to replace</Text>
                   </TouchableOpacity>
                 )
