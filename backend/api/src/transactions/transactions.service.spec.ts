@@ -21,9 +21,11 @@ function makeMockPrisma() {
       update: jest.fn(),
       create: jest.fn(),
       delete: jest.fn(),
+      deleteMany: jest.fn(),
       updateMany: jest.fn(),
     },
     payeeName: { upsert: jest.fn() },
+    bank: { findFirst: jest.fn() },
     category: {
       findMany: jest.fn(),
     },
@@ -94,6 +96,45 @@ describe('TransactionsService', () => {
 
       expect(prisma.transaction.findMany.mock.calls[0][0].where.source).toBe(ImportSource.SMS);
       expect(prisma.transaction.count.mock.calls[0][0].where.source).toBe(ImportSource.SMS);
+    });
+
+    it('filters by bank, and "none" means transactions with no bank', async () => {
+      prisma.transaction.findMany.mockResolvedValue([]);
+      prisma.transaction.count.mockResolvedValue(0);
+      await service.findAll(CLERK_ID, { page: 1, limit: 20, sortBy: 'date', sortOrder: 'desc', bankId: 'b1' });
+      await service.findAll(CLERK_ID, { page: 1, limit: 20, sortBy: 'date', sortOrder: 'desc', bankId: 'none' });
+      expect(prisma.transaction.findMany.mock.calls[0][0].where.bankId).toBe('b1');
+      expect(prisma.transaction.findMany.mock.calls[1][0].where.bankId).toBeNull();
+      expect(prisma.transaction.count.mock.calls[1][0].where.bankId).toBeNull();
+    });
+
+    it('sorts with an id tie-breaker so pages never repeat or skip rows', async () => {
+      prisma.transaction.findMany.mockResolvedValue([]);
+      prisma.transaction.count.mockResolvedValue(0);
+      await service.findAll(CLERK_ID, { page: 2, limit: 20, sortBy: 'amount', sortOrder: 'asc' });
+      const args = prisma.transaction.findMany.mock.calls[0][0];
+      expect(args.orderBy).toEqual([{ amount: 'asc' }, { id: 'asc' }]);
+      expect(args.skip).toBe(20);
+    });
+
+    it('returns per-type totals over the whole filtered set only when asked', async () => {
+      prisma.transaction.findMany.mockResolvedValue([]);
+      prisma.transaction.count.mockResolvedValue(3);
+      prisma.transaction.groupBy.mockResolvedValue([
+        { type: 'DEBIT', _sum: { amount: 1500.255 }, _count: { _all: 2 } },
+        { type: 'CREDIT', _sum: { amount: null }, _count: { _all: 1 } },
+      ]);
+      const without = await service.findAll(CLERK_ID, { page: 1, limit: 20, sortBy: 'date', sortOrder: 'desc' });
+      expect(without.meta).not.toHaveProperty('totals');
+      expect(prisma.transaction.groupBy).not.toHaveBeenCalled();
+
+      const res = await service.findAll(CLERK_ID, {
+        page: 1, limit: 20, sortBy: 'date', sortOrder: 'desc', withTotals: true, source: ImportSource.SMS,
+      });
+      expect(res.meta.totals).toEqual({ DEBIT: { amount: 1500.26, count: 2 }, CREDIT: { amount: 0, count: 1 } });
+      const g = prisma.transaction.groupBy.mock.calls[0][0];
+      expect(g.where).toMatchObject({ userId: MOCK_USER.id, source: ImportSource.SMS });
+      expect(g.by).toEqual(['type']);
     });
 
     it('does not filter by source when none is given', async () => {
@@ -350,6 +391,78 @@ describe('TransactionsService', () => {
 
       const createData = prisma.transaction.create.mock.calls[0][0].data;
       expect(createData.userId).toBe(MOCK_USER.id);
+    });
+  });
+
+  // ─── setBankMany (multi-select → Set bank) ────────────────────────────────
+
+  describe('setBankMany', () => {
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(MOCK_USER);
+      prisma.transaction.updateMany.mockResolvedValue({ count: 2 });
+    });
+
+    it('sets the bank on the user\'s own transactions only, de-duplicated', async () => {
+      prisma.bank.findFirst.mockResolvedValue({ id: 'b1' });
+      const result = await service.setBankMany(CLERK_ID, ['a', 'b', 'a'], 'b1');
+      expect(prisma.bank.findFirst.mock.calls[0][0].where).toEqual({ id: 'b1', userId: MOCK_USER.id });
+      expect(prisma.transaction.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['a', 'b'] }, userId: MOCK_USER.id },
+        data: { bankId: 'b1' },
+      });
+      expect(result).toEqual({ updated: 2 });
+    });
+
+    it('null clears the bank (no bank lookup)', async () => {
+      await service.setBankMany(CLERK_ID, ['a'], null);
+      expect(prisma.bank.findFirst).not.toHaveBeenCalled();
+      expect(prisma.transaction.updateMany.mock.calls[0][0].data).toEqual({ bankId: null });
+    });
+
+    it('refuses a bank that isn\'t the user\'s', async () => {
+      prisma.bank.findFirst.mockResolvedValue(null);
+      await expect(service.setBankMany(CLERK_ID, ['a'], 'someone-elses')).rejects.toThrow(NotFoundException);
+      expect(prisma.transaction.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── removeMany (multi-select delete) ─────────────────────────────────────
+
+  describe('removeMany', () => {
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(MOCK_USER);
+    });
+
+    it('deletes only the ids that belong to the user, de-duplicated, and returns the count', async () => {
+      prisma.transaction.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
+      const result = await service.removeMany(CLERK_ID, ['a', 'b', 'a', 'someone-elses']);
+
+      expect(prisma.transaction.findMany.mock.calls[0][0].where).toEqual({
+        id: { in: ['a', 'b', 'someone-elses'] }, userId: MOCK_USER.id,
+      });
+      expect(prisma.transaction.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['a', 'b'] }, userId: MOCK_USER.id } });
+      expect(result).toEqual({ deleted: 2 });
+    });
+
+    it('unlinks loans, savings and settlements for all of them in ONE DB transaction', async () => {
+      prisma.transaction.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
+      await service.removeMany(CLERK_ID, ['a', 'b']);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      const unlink = { where: { transactionId: { in: ['a', 'b'] } }, data: { transactionId: null } };
+      expect(prisma.loanPayment.updateMany).toHaveBeenCalledWith(unlink);
+      expect(prisma.savingContribution.updateMany).toHaveBeenCalledWith(unlink);
+      expect(prisma.settlementEntry.updateMany).toHaveBeenCalledWith(unlink);
+      expect(prisma.settlement.updateMany).toHaveBeenCalledWith({ where: { originalTxId: { in: ['a', 'b'] } }, data: { originalTxId: null } });
+      expect(prisma.settlement.updateMany).toHaveBeenCalledWith({ where: { repaymentTxId: { in: ['a', 'b'] } }, data: { repaymentTxId: null } });
+    });
+
+    it('does nothing (no DB transaction) when none of the ids are the user\'s', async () => {
+      prisma.transaction.findMany.mockResolvedValue([]);
+      const result = await service.removeMany(CLERK_ID, ['x']);
+      expect(result).toEqual({ deleted: 0 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.transaction.deleteMany).not.toHaveBeenCalled();
     });
   });
 

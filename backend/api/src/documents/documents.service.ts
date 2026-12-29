@@ -5,6 +5,15 @@ import { UpdateDocumentDto } from './dto/update-document.dto';
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB per document
 
+// The vault takes any file type, but the stored type must be a clean bare MIME
+// ("image/png"): clients decide what is safe to preview by comparing it, so a
+// type with spaces, parameters or commas must never be stored as-is.
+const MIME_SHAPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
+export function normaliseMime(raw: string): string {
+  const bare = (raw ?? '').split(';')[0].trim().toLowerCase();
+  return MIME_SHAPE.test(bare) && bare.length <= 100 ? bare : 'application/octet-stream';
+}
+
 // Metadata columns only — never select the heavy `data` blob in list views.
 const META_SELECT = {
   id: true, name: true, category: true, mimeType: true, size: true,
@@ -54,7 +63,7 @@ export class DocumentsService {
         name: dto.name.trim(),
         category: dto.category?.trim() || 'Other',
         data: buffer,
-        mimeType: dto.mimeType,
+        mimeType: normaliseMime(dto.mimeType),
         size: buffer.length,
         note: dto.note?.trim() || null,
         expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,

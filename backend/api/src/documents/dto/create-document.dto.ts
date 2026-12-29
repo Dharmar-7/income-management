@@ -10,7 +10,7 @@ export class CreateDocumentDto {
   @MaxLength(50)
   category?: string;
 
-  // Raw file bytes, base64-encoded (image or PDF). Decoded + size-checked server-side.
+  // Raw file bytes, base64-encoded (any file type). Decoded + size-checked server-side.
   @IsString()
   dataBase64: string;
 

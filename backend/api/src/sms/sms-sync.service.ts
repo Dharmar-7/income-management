@@ -3,6 +3,7 @@ import { Prisma, TransactionType, ImportSource } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CategorizerService } from '../import/categorizer.service';
 import { SmsParserService, RawSms, ParsedSmsTransaction } from './sms-parser.service';
+import { nameKind, nameMemoryKey } from '../transactions/cleanup.util';
 
 export interface SmsSyncResult {
   imported: number;
@@ -72,7 +73,8 @@ export class SmsSyncService {
           continue;
         }
 
-        const known = tx.upiId ? remembered.get(tx.upiId) : undefined;
+        const known = (tx.upiId ? remembered.get(tx.upiId) : undefined)
+          ?? (!tx.upiId && nameKind(tx.merchant) === 'ok' ? remembered.get(nameMemoryKey(tx.merchant)) : undefined);
         const merchant = known?.name ?? tx.merchant;
         const categoryId = known?.categoryId || this.categorizer.getCategoryId(merchant) || undefined;
 
@@ -121,13 +123,17 @@ export class SmsSyncService {
     return { imported, skipped, failed, importedIds, atmTransactions };
   }
 
-  // The user's remembered names for the UPI IDs in this batch. A remembered
-  // category is used only if it still exists.
+  // The user's remembered names for the UPI IDs in this batch — and for the
+  // names themselves ("name:ravi k"), for SMS that carry a name but no UPI ID.
+  // A remembered category is used only if it still exists.
   private async rememberedNames(
     userId: string,
     parsed: ParsedSmsTransaction[],
   ): Promise<Map<string, { name: string; categoryId: string | null }>> {
-    const ids = [...new Set(parsed.map(t => t.upiId).filter((x): x is string => !!x))];
+    const ids = [...new Set([
+      ...parsed.map(t => t.upiId).filter((x): x is string => !!x),
+      ...parsed.filter(t => !t.upiId && nameKind(t.merchant) === 'ok').map(t => nameMemoryKey(t.merchant)),
+    ])];
     if (!ids.length) return new Map();
     const rows = await this.prisma.payeeName.findMany({
       where: { userId, upiId: { in: ids } },

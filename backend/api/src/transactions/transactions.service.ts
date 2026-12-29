@@ -12,9 +12,13 @@ export interface TransactionFilters {
   source?: ImportSource;   // where it came from: SMS, MANUAL, STATEMENT, …
   dateFrom?: Date;
   dateTo?: Date;
+  bankId?: string;         // a bank's id, or 'none' for transactions with no bank
   sortBy: 'date' | 'amount';
   sortOrder: 'asc' | 'desc';
+  withTotals?: boolean;    // also return per-type sums for the whole filtered set
 }
+
+export interface TypeTotal { amount: number; count: number }
 
 @Injectable()
 export class TransactionsService {
@@ -30,7 +34,7 @@ export class TransactionsService {
     const userId = await this.resolveUserId(clerkId);
     const {
       page, limit, search, categoryId,
-      type, source, dateFrom, dateTo, sortBy, sortOrder,
+      type, source, dateFrom, dateTo, bankId, sortBy, sortOrder, withTotals,
     } = filters;
 
     const where = {
@@ -41,6 +45,7 @@ export class TransactionsService {
       ...(categoryId && { categoryId }),
       ...(type && { type }),
       ...(source && { source }),
+      ...(bankId && { bankId: bankId === 'none' ? null : bankId }),
       ...((dateFrom || dateTo) && {
         date: {
           ...(dateFrom && { gte: dateFrom }),
@@ -49,16 +54,32 @@ export class TransactionsService {
       }),
     };
 
-    const [transactions, total] = await Promise.all([
+    // Per-type sums over the WHOLE filtered set (not just this page) for the
+    // "Spent ₹X · Received ₹Y" line. Opt-in, so only the first page pays for it,
+    // and run alongside the page query — each Neon round-trip is slow.
+    const [transactions, total, typeRows] = await Promise.all([
       this.prisma.transaction.findMany({
         where,
         include: { category: true, bank: { select: { id: true, name: true, color: true } } },
-        orderBy: { [sortBy]: sortOrder },
+        // id as a tie-breaker keeps paging stable when many rows share a date/amount
+        // (otherwise endless scroll can repeat or skip rows between pages).
+        orderBy: [{ [sortBy]: sortOrder }, { id: sortOrder }],
         skip: (page - 1) * limit,
         take: limit,
       }),
       this.prisma.transaction.count({ where }),
+      withTotals
+        ? this.prisma.transaction.groupBy({ by: ['type'], where, _sum: { amount: true }, _count: { _all: true } })
+        : Promise.resolve(null),
     ]);
+
+    let totals: Record<string, TypeTotal> | undefined;
+    if (withTotals) {
+      totals = {};
+      for (const r of (typeRows ?? []) as { type: string; _sum: { amount: number | null }; _count: { _all: number } }[]) {
+        totals[r.type] = { amount: Math.round((r._sum.amount ?? 0) * 100) / 100, count: r._count._all };
+      }
+    }
 
     return {
       data: transactions,
@@ -67,6 +88,7 @@ export class TransactionsService {
         page,
         limit,
         totalPages: Math.ceil(total / limit),
+        ...(totals && { totals }),
       },
     };
   }
@@ -390,5 +412,46 @@ export class TransactionsService {
       this.prisma.transaction.delete({ where: { id } }),
     ]);
     return { message: 'Transaction deleted.' };
+  }
+
+  // Delete many at once (multi-select). Only ids that belong to this user are
+  // touched; anything else (already gone, someone else's) is silently skipped
+  // and reflected in the returned count. Same unlinking as remove(), all in one
+  // DB transaction so it's all-or-nothing — and one round-trip set, not N.
+  async removeMany(clerkId: string, ids: string[]) {
+    const userId = await this.resolveUserId(clerkId);
+    const unique = [...new Set(ids)];
+    const owned = await this.prisma.transaction.findMany({
+      where: { id: { in: unique }, userId },
+      select: { id: true },
+    });
+    const found = owned.map(t => t.id);
+    if (!found.length) return { deleted: 0 };
+    const inIds = { in: found };
+    await this.prisma.$transaction([
+      this.prisma.loanPayment.updateMany({ where: { transactionId: inIds }, data: { transactionId: null } }),
+      this.prisma.savingContribution.updateMany({ where: { transactionId: inIds }, data: { transactionId: null } }),
+      this.prisma.settlementEntry.updateMany({ where: { transactionId: inIds }, data: { transactionId: null } }),
+      this.prisma.settlement.updateMany({ where: { originalTxId: inIds }, data: { originalTxId: null } }),
+      this.prisma.settlement.updateMany({ where: { repaymentTxId: inIds }, data: { repaymentTxId: null } }),
+      this.prisma.transaction.deleteMany({ where: { id: inIds, userId } }),
+    ]);
+    return { deleted: found.length };
+  }
+
+  // Set (or clear, with null) the bank on many of the user's transactions at
+  // once (multi-select → Set bank). The bank must be the user's own; ids that
+  // aren't the user's are skipped by the userId filter.
+  async setBankMany(clerkId: string, ids: string[], bankId: string | null) {
+    const userId = await this.resolveUserId(clerkId);
+    if (bankId) {
+      const bank = await this.prisma.bank.findFirst({ where: { id: bankId, userId }, select: { id: true } });
+      if (!bank) throw new NotFoundException('Bank not found.');
+    }
+    const { count } = await this.prisma.transaction.updateMany({
+      where: { id: { in: [...new Set(ids)] }, userId },
+      data: { bankId },
+    });
+    return { updated: count };
   }
 }

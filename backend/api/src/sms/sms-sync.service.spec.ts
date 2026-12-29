@@ -146,12 +146,28 @@ describe('SmsSyncService', () => {
       expect(prisma.transaction.create.mock.calls[0][0].data).toMatchObject({ merchant: 'Tea shop', categoryId: undefined });
     });
 
-    it('keeps the parsed name when nothing is remembered, and skips the lookup without UPI IDs', async () => {
+    it('keeps the parsed name when nothing is remembered', async () => {
       await service.sync(CLERK_ID, [sms(TMB, 0, 'JD-TMBANK-S')]);
       expect(prisma.transaction.create.mock.calls[0][0].data.merchant).toBe('q123456789@ybl');
+    });
 
-      prisma.payeeName.findMany.mockClear();
+    it('uses a name remembered for the parsed name, for SMS without a UPI ID', async () => {
+      prisma.payeeName.findMany.mockResolvedValue([{ upiId: 'name:murugan s', name: 'Milk (Murugan)', categoryId: 'cat-food' }]);
+      prisma.category.findMany.mockResolvedValue([{ id: 'cat-food' }]);
       await service.sync(CLERK_ID, [sms('Your a/c XXXXX12 debited for payee MURUGAN S for Rs. 5.00 on 2026-12-02, ref 633600000000.If not you, report to your bank immediately-IOB.', 5)]);
+      expect(prisma.payeeName.findMany.mock.calls[0][0].where).toEqual({ userId: USER_ID, upiId: { in: ['name:murugan s'] } });
+      expect(prisma.transaction.create.mock.calls[0][0].data).toMatchObject({ merchant: 'Milk (Murugan)', categoryId: 'cat-food' });
+    });
+
+    it('an SMS with a UPI ID is matched by that UPI ID only, never by a name memory', async () => {
+      // "Ravikumar" from ravikumar@okaxis must not pick up a memory made for another Ravikumar.
+      await service.sync(CLERK_ID, [sms('Your A/c No.XXXX1234 is credited with Rs.80.00 on 03-12-2026 09:26 PM and BARB A/c linked to ravikumar@okaxis is debited (UPI Ref No.670000000001).Current AVBL bal is Rs.246.12 - TMB', 3, 'JD-TMBANK-S')]);
+      expect(prisma.payeeName.findMany.mock.calls[0][0].where).toEqual({ userId: USER_ID, upiId: { in: ['ravikumar@okaxis'] } });
+    });
+
+    it('never looks up shared fallback labels by name', async () => {
+      await service.sync(CLERK_ID, [sms('Rs.100 debited from A/c XX1234 via NEFT on 01-12-2026', 7)]);
+      expect(prisma.transaction.create.mock.calls[0][0].data.merchant).toBe('NEFT Transfer');
       expect(prisma.payeeName.findMany).not.toHaveBeenCalled();
     });
 

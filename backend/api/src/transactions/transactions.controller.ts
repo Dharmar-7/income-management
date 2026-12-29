@@ -15,6 +15,8 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { TransactionType, ImportSource } from '@prisma/client';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
+import { BulkBankDto, BulkDeleteDto, CleanupFixDto, CleanupUndoDto } from './dto/cleanup.dto';
+import { CleanupService } from './cleanup.service';
 
 // Helper to safely parse integers from query params
 function toInt(val: string | undefined, fallback: number): number {
@@ -22,10 +24,21 @@ function toInt(val: string | undefined, fallback: number): number {
   return isNaN(n) ? fallback : n;
 }
 
+// A date query param, or undefined when missing/unparseable (never Invalid Date,
+// which would make Prisma throw a 500).
+function toDate(val: string | undefined): Date | undefined {
+  if (!val) return undefined;
+  const d = new Date(val);
+  return isNaN(d.getTime()) ? undefined : d;
+}
+
 @Controller('transactions')
 @UseGuards(ClerkAuthGuard)
 export class TransactionsController {
-  constructor(private service: TransactionsService) {}
+  constructor(
+    private service: TransactionsService,
+    private cleanup: CleanupService,
+  ) {}
 
   // GET /transactions?page=1&limit=20&search=swiggy&type=DEBIT&sortBy=date&sortOrder=desc
   @Get()
@@ -41,18 +54,23 @@ export class TransactionsController {
     @Query('dateTo') dateTo?: string,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: string,
+    @Query('bankId') bankId?: string,
+    @Query('totals') totals?: string,
   ) {
     // Get the internal userId from our DB using clerkId
     return this.service.findAll(userId, {
-      page: toInt(page, 1),
-      limit: Math.min(toInt(limit, 20), 100), // max 100 per page
-      search,
-      categoryId,
-      type: type as TransactionType | undefined,
+      page: Math.max(toInt(page, 1), 1),
+      limit: Math.min(Math.max(toInt(limit, 20), 1), 100), // 1–100 per page
+      search: search?.trim() || undefined,
+      categoryId: categoryId || undefined,
+      // Unknown types are ignored rather than crashing the query.
+      type: (Object.values(TransactionType) as string[]).includes(type ?? '') ? (type as TransactionType) : undefined,
+      bankId: bankId || undefined,
+      withTotals: totals === '1' || totals === 'true',
       // Unknown values are ignored rather than matching nothing.
       source: (Object.values(ImportSource) as string[]).includes(source ?? '') ? (source as ImportSource) : undefined,
-      dateFrom: dateFrom ? new Date(dateFrom) : undefined,
-      dateTo: dateTo ? new Date(dateTo) : undefined,
+      dateFrom: toDate(dateFrom),
+      dateTo: toDate(dateTo),
       sortBy: (sortBy === 'amount' ? 'amount' : 'date') as 'date' | 'amount',
       sortOrder: (sortOrder === 'asc' ? 'asc' : 'desc') as 'asc' | 'desc',
     });
@@ -103,6 +121,38 @@ export class TransactionsController {
   @Get('categories')
   getCategories() {
     return this.service.getCategories();
+  }
+
+  // GET /transactions/cleanup — names grouped, with the ones that look wrong
+  // flagged (Fix names & categories). Declared before ':id'.
+  @Get('cleanup')
+  cleanupGroups(@CurrentUser() userId: string) {
+    return this.cleanup.groups(userId);
+  }
+
+  // POST /transactions/cleanup/fix — rename / re-categorise a whole name group
+  @Post('cleanup/fix')
+  cleanupFix(@CurrentUser() userId: string, @Body() body: CleanupFixDto) {
+    return this.cleanup.fix(userId, body);
+  }
+
+  // POST /transactions/cleanup/undo — put back what a fix changed
+  @Post('cleanup/undo')
+  cleanupUndo(@CurrentUser() userId: string, @Body() body: CleanupUndoDto) {
+    return this.cleanup.undo(userId, body);
+  }
+
+  // POST /transactions/bulk-delete — delete several transactions in one request
+  // (multi-select). Declared before ':id'.
+  @Post('bulk-delete')
+  removeMany(@CurrentUser() userId: string, @Body() body: BulkDeleteDto) {
+    return this.service.removeMany(userId, body.ids);
+  }
+
+  // POST /transactions/bulk-bank — set or clear the bank on several at once.
+  @Post('bulk-bank')
+  setBankMany(@CurrentUser() userId: string, @Body() body: BulkBankDto) {
+    return this.service.setBankMany(userId, body.ids, body.bankId || null);
   }
 
   // GET /transactions/:id — single transaction detail
