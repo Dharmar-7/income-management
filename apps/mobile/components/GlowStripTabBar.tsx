@@ -12,6 +12,10 @@ import { useJobFinder } from '@/lib/useJobFinder';
 import { useEmergencyMode } from '@/lib/useEmergencyMode';
 import { useGuideSeen } from '@/lib/appGuide';
 import { hSelect } from '@/lib/haptics';
+import * as WebBrowser from 'expo-web-browser';
+
+// Pages that live on the website and open in the in-app browser (no native screen).
+const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL ?? 'https://velora-personal-assistant.vercel.app';
 
 const MAIN = ['index', 'transactions', 'budgets', 'savings'] as const;
 type MainRoute = (typeof MAIN)[number];
@@ -54,6 +58,7 @@ const MORE_GROUPS = [
       { label: 'Habits',   icon: '🔥', route: 'habits'   },
       { label: 'Calendar', icon: '📅', route: 'calendar' },
       { label: 'News',     icon: '📰', route: 'news'      },
+      { label: 'LeetCode', icon: '🧩', url: `${WEB_URL}/learn/leetcode-journey.html` },
     ],
   },
   {
@@ -143,7 +148,12 @@ export default function GlowStripTabBar({ state, navigation }: BottomTabBarProps
                       ]}
                       onPress={() => {
                         setOpen(false);
-                        if (item.route) jumpTo(item.route);
+                        if ('url' in item && item.url) {
+                          WebBrowser.openBrowserAsync(item.url, {
+                            toolbarColor: '#1a0f1f',
+                            presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+                          }).catch(() => {});
+                        } else if ('route' in item && item.route) jumpTo(item.route);
                       }}
                     >
                       <Text style={s.picon}>{item.icon}</Text>

@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeetCode Journey</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday learning: calm, clear, readable in a few seconds
+   IDEA a night-desk study notebook with three tabs: problems, patterns, review
+   PICTURE the live visualizer: cells, sliding pointers and map boxes stepping through MY code
+   COLOUR plum-black ground, white ink, one colour per pattern so a dot says "which pattern" at a glance
+   TYPE Inter Tight for titles, Inter for text, JetBrains Mono for code and cells
+   LAYOUT compact header + sticky tabs; list left, detail right; phone: chips row, then detail */
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#24162b;--panel2:#2f1e38;--line:#43304e;--ink:#f7eff9;--mute:#bba8c6;--rose:#ff8fa3;--dusk:#8f7aa8;--ok:#7ee0a6;--bad:#ff6b6b;--pc:#ff8fa3;--cw:48px;--gap:8px}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+h1,h2,h3{font-family:'Inter Tight',Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-weight:300;font-size:clamp(32px,5vw,52px)}
+h2{font-weight:500;font-size:clamp(26px,3.4vw,36px)}
+h3{font-weight:500;font-size:19px}
+a{color:var(--rose)}
+header{padding:clamp(22px,3.5vw,44px) 0 18px}
+.top{display:flex;flex-wrap:wrap;gap:18px 32px;align-items:end;justify-content:space-between}
+.sub{color:var(--mute);margin:8px 0 0;font-size:16px}
+.stats{display:flex;flex-wrap:wrap;gap:clamp(16px,3vw,34px)}
+.stat b{display:block;font:300 clamp(30px,4.4vw,46px)/1 'Inter Tight',sans-serif}
+.stat span{color:var(--mute);font-size:14px}
+.weeks{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:5px;margin-top:22px}
+.wk{height:30px;border-radius:7px;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;font:500 13px Inter;color:var(--mute);overflow:hidden;white-space:nowrap}
+.wk.on{background:linear-gradient(135deg,var(--rose),var(--dusk));color:#1a0f1f;border-color:transparent}
+.wk.next{border-color:var(--rose);color:var(--ink)}
+.tabs{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.tabs .wrap{display:flex;gap:6px}
+.tab{font:500 16px Inter;color:var(--mute);background:none;border:0;border-bottom:3px solid transparent;padding:14px 14px 11px;cursor:pointer;min-height:48px;white-space:nowrap}
+.tab.on{color:var(--ink);border-bottom-color:var(--rose)}
+.tab span{font-size:14px;color:var(--mute);margin-left:4px}
+button:focus-visible,a:focus-visible{outline:2px solid var(--rose);outline-offset:2px}
+.view{padding:24px 0 48px}
+.split{display:grid;grid-template-columns:280px minmax(0,1fr);gap:28px;align-items:start}
+.list{display:grid;gap:4px;position:sticky;top:64px}
+.list h3{font:500 14px Inter;color:var(--mute);letter-spacing:0;margin:12px 0 4px 12px}
+.it{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;background:transparent;border:1px solid transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer;min-height:48px}
+.it:hover{background:var(--panel)}
+.it.sel{background:var(--panel2);border-color:var(--line)}
+.it.off{opacity:.5;cursor:default}
+.dot{width:12px;height:12px;border-radius:50%}
+.it .t{font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.it small{display:block;color:var(--mute);font-size:13px}
+.it .n{font-size:13px;color:var(--mute);white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font:500 14px Inter;border:1px solid var(--line);background:var(--panel);color:var(--ink);white-space:nowrap;text-decoration:none}
+button.chip{cursor:pointer;min-height:34px}
+.chip.pat{background:color-mix(in srgb,var(--pc) 18%,var(--panel));border-color:color-mix(in srgb,var(--pc) 60%,transparent)}
+.idea{margin:16px 0 18px;font:500 clamp(19px,2.4vw,23px)/1.35 'Inter Tight',sans-serif;padding:14px 18px;border-radius:14px;background:color-mix(in srgb,var(--pc) 13%,var(--panel));border-left:4px solid var(--pc)}
+.idea small{display:block;font:500 13px Inter;color:var(--mute);margin-bottom:4px}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:clamp(14px,2.4vw,22px)}
+.ex{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:4px}
+.ex button,.ctl button{font:500 14px Inter;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:0 14px;min-height:40px;cursor:pointer}
+.ex button.on{border-color:var(--pc);background:color-mix(in srgb,var(--pc) 22%,var(--panel2))}
+.rows{display:grid;overflow-x:auto;padding:4px 2px}
+.row{display:flex;align-items:center;gap:14px}
+.lbl{width:76px;flex:none;color:var(--mute);font:500 14px 'JetBrains Mono',monospace;text-align:right}
+.track{position:relative;display:flex;gap:var(--gap);padding:26px 0 44px}
+.cell{width:var(--cw);height:var(--cw);flex:none;border-radius:11px;background:var(--panel2);border:1.5px solid var(--line);display:grid;place-items:center;font:600 18px 'JetBrains Mono',monospace;position:relative;transition:background .35s,border-color .35s,transform .35s,opacity .35s}
+.cell .ix{position:absolute;bottom:-21px;font:400 13px Inter;color:var(--mute)}
+.cell.cur{border-color:var(--pc);background:color-mix(in srgb,var(--pc) 24%,var(--panel2));transform:translateY(-5px)}
+.cell.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 20%,var(--panel2))}
+.cell.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 22%,var(--panel2))}
+.cell.done{border-color:transparent;background:color-mix(in srgb,var(--pc) 40%,var(--panel2))}
+.cell.dim{opacity:.35}
+.pop{animation:pop .45s ease}
+@keyframes pop{40%{transform:scale(1.18)}}
+.ptr{position:absolute;top:0;left:0;width:var(--cw);text-align:center;font:600 13px Inter;color:var(--pc);white-space:nowrap;transition:transform .45s cubic-bezier(.3,.7,.2,1)}
+.ptr::after{content:"▼";display:block;font-size:10px;line-height:1}
+.ptr.bot{top:auto;bottom:0;color:#ffd88a}
+.ptr.bot::after{content:none}
+.ptr.bot::before{content:"▲";display:block;font-size:10px;line-height:1}
+.side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.vars,.box{display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start}
+.panelt{color:var(--mute);font-size:13px;margin:0 0 4px;width:100%}
+.v{font:500 14px 'JetBrains Mono',monospace;padding:6px 10px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);white-space:nowrap}
+.v.hi{border-color:var(--pc);box-shadow:0 0 0 2px color-mix(in srgb,var(--pc) 45%,transparent);animation:pop .45s ease}
+.msg{font:500 17px/1.45 Inter;margin:14px 0 0;min-height:3em;padding:12px 14px;border-radius:12px;background:var(--panel2)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.ctl button{min-width:44px;min-height:44px}
+.ctl .play{background:var(--pc);color:#1a0f1f;border-color:transparent;font-weight:600;min-width:96px}
+.ctl label{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px;margin-left:auto}
+input[type=range]{accent-color:var(--pc);width:110px}
+.count{color:var(--mute);font:500 14px Inter;white-space:nowrap}
+.bo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
+.bo div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.bo span{color:var(--mute);font-size:14px;display:block}
+.bo b{display:block;font:500 30px/1.15 'Inter Tight',sans-serif;color:var(--pc);white-space:nowrap}
+.two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px;align-items:start}
+.codeh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.copy{font:500 13px Inter;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;min-height:36px}
+pre{margin:0;overflow-x:auto;background:#140b18;border:1px solid var(--line);border-radius:14px;padding:16px;font:400 14px/1.6 'JetBrains Mono',monospace;color:#eadff0}
+pre .k{color:#c3a6ff}pre .n{color:#ffb38a}pre .c{color:#8f7aa8;font-style:italic}
+.notes{display:grid;gap:10px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.note strong{display:block;font-size:14px;color:var(--mute);font-weight:500;margin-bottom:2px}
+.note.warn{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.note.warn strong{color:#ff9b9b}
+.sect{margin-top:22px}
+.sect h3{margin-bottom:10px}
+.when{display:flex;flex-wrap:wrap;gap:8px}
+.when span{padding:6px 12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:15px}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}
+th{text-align:left;color:var(--mute);font-weight:500;font-size:14px;border-bottom:1px solid var(--line);padding:8px 6px}
+td{border-bottom:1px solid var(--line);padding:10px 6px;vertical-align:top}
+td.due{white-space:nowrap;color:var(--rose);font-weight:600}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
+.todo{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px;margin-top:20px}
+.tc{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px;display:grid;gap:12px;align-content:start}
+.tc .th{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.tc .th small{color:var(--mute);font-size:14px;white-space:nowrap}
+.io{display:grid;gap:8px}
+.io div{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center;background:#140b18;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:400 14px/1.45 'JetBrains Mono',monospace}
+.io code{overflow-wrap:anywhere}
+.io .arr{color:var(--rose);font-family:Inter}
+.io .out{color:var(--ok)}
+.iohead{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;padding:0 12px;color:var(--mute);font-size:13px}
+.tc .go{justify-self:start}
+.d-med{border-color:#e8b04a!important;color:#ffd88a}
+.foot{color:var(--mute);font-size:14px;text-align:center;padding:0 0 32px}
+@media(max-width:900px){.split{grid-template-columns:minmax(0,1fr)}.list{position:static;display:flex;overflow-x:auto;gap:8px;padding-bottom:6px}.list h3{display:none}.it{flex:none;width:210px;background:var(--panel)}.two,.grid2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){:root{--cw:38px;--gap:6px}.weeks{gap:3px}.wk{font-size:0;height:14px}.lbl{width:52px;font-size:13px}.cell{font-size:15px}.side{grid-template-columns:minmax(0,1fr)}.ctl label{margin-left:0}.tab{padding:12px 9px 9px;font-size:15px}.tabs .wrap{overflow-x:auto;gap:0}.io div{grid-template-columns:minmax(0,1fr);gap:4px}.io .arr{justify-self:start;transform:rotate(90deg)}.io .iohead{display:none!important}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>LeetCode Journey</h1>
+        <p class="sub">Dharmar · DSA in Java · every problem replayed step by step</p>
+      </div>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div class="weeks" id="weeks"></div>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="wrap">
+    <button class="tab" data-tab="problems" id="tProblems">Problems <span id="cP"></span></button>
+    <button class="tab" data-tab="patterns" id="tPatterns">Patterns <span id="cT"></span></button>
+    <button class="tab" data-tab="practice" id="tPractice">To solve <span id="cX"></span></button>
+    <button class="tab" data-tab="review" id="tReview">Review</button>
+  </div>
+</nav>
+
+<!-- PROBLEMS -->
+<section class="view wrap" id="vProblems">
+  <div class="split">
+    <div class="list" id="pList"></div>
+    <article id="pDetail">
+      <h2 id="pTitle"></h2>
+      <div class="chips" id="pChips"></div>
+      <p class="idea" id="pIdea"></p>
+      <div class="stage" id="pStage"></div>
+      <div class="bo" id="pBigo"></div>
+      <div class="two">
+        <div>
+          <div class="codeh"><h3>My code</h3><button class="copy" id="bCopy">Copy</button></div>
+          <pre id="pCode"></pre>
+        </div>
+        <div class="notes" id="pNotes"></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- PATTERNS -->
+<section class="view wrap" id="vPatterns" hidden>
+  <div class="split">
+    <div class="list" id="tList"></div>
+    <article id="tDetail">
+      <h2 id="tTitle"></h2>
+      <p class="idea" id="tIdea"></p>
+      <div class="sect"><h3>Use it when you see</h3><div class="when" id="tWhen"></div></div>
+      <div class="bo" id="tBigo"></div>
+      <div class="sect"><h3 id="tDemoH">Watch it work</h3><div class="stage" id="tStage"></div></div>
+      <div class="two sect">
+        <div><h3>Template</h3><pre id="tCode" style="margin-top:10px"></pre></div>
+        <div class="notes">
+          <div class="note warn"><strong>Common trap</strong><span id="tTrap"></span></div>
+          <div class="note"><strong>Problems I solved with it</strong><div class="chips" id="tProbs"></div></div>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- TO SOLVE -->
+<section class="view wrap" id="vPractice" hidden>
+  <h2>To solve</h2>
+  <p class="sub">Problems I skipped or left as a bonus. Just the input and output: work out the approach yourself.</p>
+  <div class="todo" id="todo"></div>
+</section>
+
+<!-- REVIEW -->
+<section class="view wrap" id="vReview" hidden>
+  <div class="grid2">
+    <div>
+      <h2>Redo queue</h2>
+      <p class="sub">Solve again from memory after 3, then 7, then 21 days.</p>
+      <table class="stack"><thead><tr><th>Problem</th><th>Last done</th><th>Next redo</th><th>Why</th></tr></thead><tbody id="redo"></tbody></table>
+    </div>
+    <div>
+      <h2>Mistakes I make</h2>
+      <p class="sub">The bugs I repeat, and the habit that fixes each one.</p>
+      <table class="stack"><thead><tr><th>Mistake</th><th>Where</th><th>Habit</th></tr></thead><tbody id="mist"></tbody></table>
+    </div>
+  </div>
+</section>
+
+<p class="foot">Updated 28 Dec 2026 · grows with every problem I solve</p>
+
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<script>
+{
+/* ================= DATA: patterns ================= */
+const PAT={
+  P0:{name:'Index mapping',col:'#9be7c4',idea:'Work out where each value must go with a formula on i.',when:['build a new array','copy','shift','repeat'],ti:'O(n)',sp:'O(n) for the new array',trap:'Write the formula on paper for i = 0 and the last i before coding. Off-by-one lives at the edges.',tpl:`int n = nums.length;
+int[] ans = new int[2 * n];
+for (int i = 0; i < n; i++) {
+    ans[i] = nums[i];
+    ans[i + n] = nums[i];
+}`},
+  P1:{name:'Running best',col:'#f4c95d',idea:'Keep only the best answer so far, not every value.',when:['maximum','minimum','longest','biggest'],ti:'O(n)',sp:'O(1)',trap:'Start best at arr[0] (or Integer.MIN_VALUE) if values can be negative, and update it during the run, not only at the end.',tpl:`int best = 0;
+for (int x : arr) {
+    best = Math.max(best, x);
+}`},
+  P2:{name:'Two pointers: opposite ends',col:'#ff8fa3',idea:'One pointer at each end; swap or compare, then walk inward.',when:['reverse','palindrome','sorted pair'],ti:'O(n)',sp:'O(1)',trap:'Loop while left < right. Stop when they meet.',tpl:`int left = 0, right = a.length - 1;
+while (left < right) {
+    // compare or swap a[left], a[right]
+    left++;
+    right--;
+}`},
+  P3:{name:'Two pointers: reader / writer',col:'#ff6f91',idea:'i reads every element; k writes only the ones you keep.',when:['remove in place','move to front','return k'],ti:'O(n)',sp:'O(1)',trap:'Compare the value nums[i], not the index i.',tpl:`int k = 0;
+for (int i = 0; i < nums.length; i++) {
+    if (nums[i] != val) {
+        nums[k] = nums[i];
+        k++;
+    }
+}
+return k;`},
+  P4:{name:'Prefix sum',col:'#7bdff2',idea:'Build running totals once; any range sum is one subtraction.',when:['sum of a range','many queries','subarray sum'],ti:'O(n) setup',sp:'O(1) per query',trap:'When left == 0 there is no prefix[left - 1]: the answer is just prefix[right].',tpl:`for (int i = 1; i < n; i++) p[i] += p[i - 1];
+// sum(l..r) = p[r] - p[l - 1]
+// if l == 0:   p[r]`},
+  P5:{name:'HashSet: seen before?',col:'#b8f2a0',idea:'Ask a set "have I seen you?" for each item: O(1) per question.',when:['duplicate','already exists','unique'],ti:'O(n)',sp:'O(n)',trap:'Check first, then add. Return as soon as you find the answer.',tpl:`Set<Integer> seen = new HashSet<>();
+for (int x : nums) {
+    if (seen.contains(x)) return true;
+    seen.add(x);
+}
+return false;`},
+  P6:{name:'HashMap: complement lookup',col:'#c3a6ff',idea:'Look up the partner you need (target − x) in a map of what you\'ve seen.',when:['pair that sums to','return indexes','find partner'],ti:'O(n)',sp:'O(n)',trap:'Key = what you search by (the number), value = what you want back (the index). Check before put.',tpl:`Map<Integer, Integer> map = new HashMap<>();
+for (int i = 0; i < nums.length; i++) {
+    int need = target - nums[i];
+    if (map.containsKey(need))
+        return new int[]{map.get(need), i};
+    map.put(nums[i], i);
+}`},
+  P7:{name:'Frequency counting',col:'#ffb38a',idea:'Count each letter: up for one string, down for the other.',when:['anagram','same letters','can build from'],ti:'O(n)',sp:'O(1) for 26 letters',trap:'int[26] only works for lowercase a–z. For anything else, use a HashMap.',tpl:`int[] count = new int[26];
+for (char c : s.toCharArray()) count[c - 'a']++;
+for (char c : t.toCharArray()) count[c - 'a']--;
+// all zero → same letters`},
+  P8:{name:'Digit maths',col:'#9ad1d4',idea:'% 10 takes the last digit, / 10 removes it.',when:['digits of a number','reverse a number','sum of digits'],ti:'O(log n)',sp:'O(1)',trap:'Handle negative numbers first, and use long if the result can overflow.',tpl:`while (x != 0) {
+    int digit = x % 10;
+    rev = rev * 10 + digit;
+    x /= 10;
+}`},
+  P9:{name:'Merge two sorted (from the back)',col:'#7fd1ff',idea:'Fill from the end with the bigger of the two last numbers, so you never overwrite unread data.',when:['merge','two sorted arrays','in place','empty space at the end'],ti:'O(m + n)',sp:'O(1)',trap:'Compare against the last REAL number (i), not the write spot (w). Loop while the second array has numbers left.',tpl:`int i = m - 1, j = n - 1, w = m + n - 1;
+while (j >= 0) {
+    if (i >= 0 && a[i] > b[j]) a[w--] = a[i--];
+    else a[w--] = b[j--];
+}`},
+  P10:{name:'Sliding window (fixed size)',col:'#c3a6ff',idea:'Slide a k-wide frame: subtract the one that leaves, add the one that enters.',when:['contiguous','subarray of size k','k in a row','max / min / average of a block'],ti:'O(n)',sp:'O(1)',trap:'Start best at the FIRST window, not 0 (negatives!). The leaving index is i - k. Divide as a double.',tpl:`int sum = 0;
+for (int i = 0; i < k; i++) sum += nums[i];
+int best = sum;
+for (int i = k; i < nums.length; i++) {
+    sum += nums[i] - nums[i - k];
+    best = Math.max(best, sum);
+}`}
+};
+const SOON=[['Binary search',6],['Sorting',7],['Linked lists',8],['Stack',9],['Trees',10],['Heap',11],['Graphs',12],['Backtracking & DP',13]];
+const CONF={solo:'solved alone',hint:'needed a hint',sol:'needed help'};
+
+/* ================= frame helpers + simulations ================= */
+const R=(label,cells,hi={},ptr={})=>({label,cells,hi,ptr});
+const F=(rows,vars,msg,box)=>({rows,vars:vars||[],msg,box:box||[]});
+const rng=(a,b,c)=>{const o={};for(let i=a;i<=b;i++)o[i]=c;return o};
+const SIM={
+ 344(s){const a=[...s],f=[],done={};let L=0,Rr=a.length-1;
+  f.push(F([R('s',a.slice(),{},{left:L,right:Rr})],[['left',L],['right',Rr]],'Start: left on the first char, right on the last.'));
+  while(L<Rr){f.push(F([R('s',a.slice(),{...done,[L]:'cur',[Rr]:'cur'},{left:L,right:Rr})],[['left',L],['right',Rr]],`Swap s[${L}] = '${a[L]}' with s[${Rr}] = '${a[Rr]}' using temp.`));
+   const t=a[L];a[L]=a[Rr];a[Rr]=t;done[L]='done';done[Rr]='done';
+   f.push(F([R('s',a.slice(),{...done,[L]:'ok',[Rr]:'ok'},{left:L,right:Rr})],[['left',L],['right',Rr],['temp',`'${t}'`]],'Swapped. Move both pointers inward.'));L++;Rr--;}
+  f.push(F([R('s',a.slice(),rng(0,a.length-1,'done'))],[['left',L],['right',Rr]],'left ≥ right, so stop. Reversed in place with O(1) extra space.'));return f},
+ 125(s){const a=[...s].map(c=>c===' '?'␣':c),f=[],done={};let L=0,Rr=a.length-1;
+  const ok=c=>/[a-z0-9]/i.test(c),fr=(h,m,v)=>F([R('s',a.slice(),{...done,...h},{left:L,right:Rr})],[['left',L],['right',Rr],...(v||[])],m);
+  f.push(fr({},'Start: left on the first char, right on the last.'));
+  while(L<Rr){const l=s[L].toLowerCase(),r=s[Rr].toLowerCase(),v=[['l',`'${a[L]==='␣'?' ':l}'`],['r',`'${a[Rr]==='␣'?' ':r}'`]];
+   if(ok(l)&&ok(r)){if(l===r){f.push(fr({[L]:'ok',[Rr]:'ok'},`Both are letters and '${l}' == '${r}'. Move both inward.`,v));done[L]='done';done[Rr]='done';L++;Rr--;}
+    else{f.push(fr({[L]:'bad',[Rr]:'bad'},`Both are letters but '${l}' ≠ '${r}', so return false.`,v));return f}}
+   else if(!ok(l)){f.push(fr({[L]:'dim'},`'${a[L]}' is not a letter or digit. Skip it: left++.`,v));done[L]='dim';L++;}
+   else{f.push(fr({[Rr]:'dim'},`'${a[Rr]}' is not a letter or digit. Skip it: right--.`,v));done[Rr]='dim';Rr--;}}
+  f.push(fr({},'left ≥ right, every pair matched, so return true.'));return f},
+ 167(a,t){const f=[];let L=0,Rr=a.length-1,gone={};
+  const fr=(h,m,v)=>F([R('numbers',a.slice(),{...gone,...h},{left:L,right:Rr})],[['left',L],['right',Rr],['target',t],...(v||[])],m);
+  f.push(fr({},`Sorted array. left on the smallest, right on the biggest. Target = ${t}.`));
+  while(L<Rr){const sum=a[L]+a[Rr],v=[['sum',sum]];
+   if(sum===t){f.push(fr({[L]:'ok',[Rr]:'ok'},`${a[L]} + ${a[Rr]} = ${sum} == target, so return [${L+1}, ${Rr+1}] (1-indexed).`,v));return f}
+   if(sum>t){f.push(fr({[L]:'cur',[Rr]:'bad'},`${a[L]} + ${a[Rr]} = ${sum} > ${t}. Even the smallest partner is too big for ${a[Rr]}, so drop it: right--.`,v));gone[Rr]='dim';Rr--;}
+   else{f.push(fr({[L]:'bad',[Rr]:'cur'},`${a[L]} + ${a[Rr]} = ${sum} < ${t}. Even the biggest partner is too small for ${a[L]}, so drop it: left++.`,v));gone[L]='dim';L++;}}
+  f.push(fr({},'Pointers met with no pair.'));return f},
+ 283(a0){const a=a0.slice(),f=[];let k=0;
+  const fr=(h,ptr,m,v)=>F([R('nums',a.slice(),{...rng(0,k-1,'done'),...h},ptr)],v,m);
+  f.push(fr({},{k:0,i:0},'Writer k starts at 0. Reader i will visit every number.',[['k',0]]));
+  for(let i=0;i<a.length;i++){
+   if(a[i]!==0){const t=a[k];a[k]=a[i];a[i]=t;f.push(fr({[k]:'ok',[i]:i===k?'ok':'cur'},{k,i},i===k?`nums[${i}] = ${a[k]} is not 0 and k == i, so it swaps with itself. k++.`:`nums[${i}] = ${a[k]} is not 0. Swap nums[${k}] ↔ nums[${i}]: the zero moves back. k++.`,[['i',i],['k',k+1]]));k++;}
+   else f.push(fr({[i]:'dim'},{k,i},`nums[${i}] is 0. Skip it; k stays ${k}.`,[['i',i],['k',k]]));}
+  f.push(F([R('nums',a.slice(),{...rng(0,k-1,'done'),...rng(k,a.length-1,'ok')},{k})],[['k',k]],'One pass. Non-zeros in order at the front, zeros at the back.'));return f},
+ 26(a0){const a=a0.slice(),f=[];let k=1;
+  const fr=(h,ptr,m,v)=>F([R('nums',a.slice(),{...rng(0,k-1,'done'),...h},ptr)],v,m);
+  f.push(fr({0:'ok'},{k:1,i:1},'nums[0] is always kept, so k starts at 1. Reader i starts at 1.',[['k',1]]));
+  for(let i=1;i<a.length;i++){
+   if(a[k-1]===a[i])f.push(fr({[k-1]:'ok',[i]:'dim'},{k,i},`nums[${i}] = ${a[i]} equals the last kept nums[k-1] = ${a[k-1]}. Duplicate, skip.`,[['i',i],['k',k]]));
+   else{a[k]=a[i];f.push(fr({[k]:'ok',[i]:'cur'},{k,i},`nums[${i}] = ${a[i]} ≠ last kept ${a[k-2<0?0:k-1]===a[k]?a[k-1]:a[k-1]}. New! Write it at nums[${k}], k++.`,[['i',i],['k',k+1]]));k++;}}
+  f.push(F([R('nums',a.slice(),{...rng(0,k-1,'ok'),...rng(k,a.length-1,'dim')},{k})],[['k',k]],`Return k = ${k}. LeetCode only checks the first ${k} boxes.`));return f},
+ 1929(nums){const n=nums.length,ans=Array(2*n).fill('·'),f=[];
+  const fr=(ih,ah,ptr,m,v)=>F([R('nums',nums.slice(),ih,ptr),R('ans',ans.slice(),ah)],v,m);
+  f.push(fr({},{},{},`ans is a new array of size 2 × ${n} = ${2*n}.`,[['n',n]]));
+  for(let i=0;i<2*n;i++){const src=i<n?i:i-n;ans[i]=nums[src];
+   f.push(fr({[src]:'cur'},{...rng(0,i-1,'done'),[i]:'ok'},{i:src},i<n?`First half: ans[${i}] = nums[${i}] = ${nums[src]}`:`Second half: ans[${i}] = nums[${i} − ${n}] = nums[${src}] = ${nums[src]}`,[['i',i],['source',src]]));}
+  f.push(fr({},rng(0,2*n-1,'ok'),{},'Done: nums, then nums again.',[['n',n]]));return f},
+ 88(a0,m,b,n){const a=a0.slice(),f=[];let i=m-1,j=n-1,w=m+n-1;
+  const fr=(ah,bh,m2,v)=>F([R('nums1',a.slice(),{...rng(w+1,a.length-1,'done'),...ah},{...(i>=0?{i}:{}),...(w>=0?{w}:{})}),R('nums2',b.length?b.slice():['∅'],bh,j>=0?{j}:{})],v,m2);
+  f.push(fr({},{},'Start from the back: i = last real in nums1, j = last in nums2, w = last slot.',[['i',i],['j',j],['w',w]]));
+  while(j>=0){
+   if(i>=0&&a[i]>b[j]){f.push(fr({[i]:'ok',[w]:'cur'},{[j]:'dim'},`nums1[${i}] = ${a[i]} > nums2[${j}] = ${b[j]}. Bigger goes to the back: nums1[${w}] = ${a[i]}. i--, w--.`,[['i',i],['j',j],['w',w]]));a[w]=a[i];i--;}
+   else{f.push(fr({[w]:'cur',...(i>=0?{[i]:'dim'}:{})},{[j]:'ok'},i<0?`nums1 has no real numbers left, so take nums2[${j}] = ${b[j]}. nums1[${w}] = ${b[j]}. j--, w--.`:`nums2[${j}] = ${b[j]} ≥ nums1[${i}] = ${a[i]}. nums1[${w}] = ${b[j]}. j--, w--.`,[['i',i],['j',j],['w',w]]));a[w]=b[j];j--;}
+   w--;}
+  f.push(F([R('nums1',a.slice(),rng(0,a.length-1,'ok')),R('nums2',b.length?b.slice():['∅'],{})],[['j',j]],'j < 0: nums2 is used up. Whatever is left in nums1 is already in place. Done.'));return f},
+ 11(h){const f=[];let i=0,j=h.length-1,area=0;
+  const fr=(hi,m,v)=>F([R('height',h.slice(),hi,{...(i<j?{i,j}:{i})})],v,m);
+  f.push(fr({},'Start widest: i at the first line, j at the last.',[['i',i],['j',j],['area',0]]));
+  while(i<j){const mn=Math.min(h[i],h[j]),x=mn*(j-i),best=x>area;if(best)area=x;const short=h[i]<h[j]?i:j;
+   f.push(fr({...rng(i,j,'dim'),[i]:short===i?'bad':'ok',[j]:short===j?'bad':'ok'},`width ${j-i} × min(${h[i]}, ${h[j]}) = ${x}. ${best?'New best!':'Not better than '+area+'.'} The shorter line (${h[short]}) can never do better, so move it.`,[['i',i],['j',j],['water',x],['area',area]]));
+   if(short===i)i++;else j--;}
+  f.push(fr({},`Pointers met. The most water is ${area}.`,[['area',area]]));return f},
+ 643(nums,k){const f=[];let sum=0;
+  const fr=(a,b,h,m,v)=>F([R('nums',nums.slice(),{...rng(a,b,'cur'),...h},{L:a,R:b})],v,m);
+  for(let i=0;i<k;i++){sum+=nums[i];f.push(fr(0,i,{},`Build the first window: sum += ${nums[i]} → ${sum}`,[['sum',sum]]));}
+  let best=sum;f.push(fr(0,k-1,{},`First window done. best = ${sum} (not 0, in case everything is negative).`,[['sum',sum],['best',best]]));
+  for(let i=k;i<nums.length;i++){const out=nums[i-k];sum=sum-out+nums[i];const up=sum>best;if(up)best=sum;
+   f.push(fr(i-k+1,i,{[i-k]:'bad',[i]:'ok'},`Slide: ${out} leaves (index ${i}−${k} = ${i-k}), ${nums[i]} enters. sum = ${sum}. ${up?'New best!':''}`,[['sum',sum],['best',best]]));}
+  f.push(F([R('nums',nums.slice(),{})],[['best',best],['k',k],['answer',+(best/k).toFixed(5)]],`Divide once at the end: ${best} / ${k} = ${+(best/k).toFixed(5)}`));return f},
+ 121(pr){const f=[];let mn=pr[0],best=0,bi=0;
+  const fr=(h,ptr,m)=>F([R('prices',pr.slice(),h,ptr)],[['minPrice',mn],['maxProfit',best]],m);
+  f.push(fr({0:'ok'},{min:0},`Day 0: minPrice = ${mn}, maxProfit = 0.`));
+  for(let i=1;i<pr.length;i++){let m;
+   if(pr[i]<mn){mn=pr[i];bi=i;m=`Day ${i}: ${pr[i]} is the cheapest so far → minPrice = ${mn}.`;}
+   else{const p=pr[i]-mn;if(p>best){best=p;m=`Day ${i}: sell at ${pr[i]} − ${mn} = ${p}. New best profit!`;}else m=`Day ${i}: ${pr[i]} − ${mn} = ${p}. Not better than ${best}.`;}
+   f.push(fr({[bi]:'ok',[i]:'cur'},{min:bi,day:i},m));}
+  f.push(fr({[bi]:'ok'},{},`Done. Best profit = ${best}${best===0?' (price only fell, so never buy)':''}.`));return f},
+ 9(x){const f=[],num=x;let rev=0;const dg=n=>String(n).split('');
+  const show=(xh,rh,m,d)=>F([R('x',x===0?['0']:dg(x),xh),R('rev',dg(rev),rh)],[['num',num],['x',x],...(d!==undefined?[['digit',d]]:[]),['rev',rev]],m);
+  f.push(show({},{},'Keep a copy in num, start rev at 0.'));
+  if(x<0){f.push(show({0:'bad'},{},'x < 0, so return false. A minus sign is only at the front, never the back.'));return f}
+  while(x!==0){const d=x%10,len=dg(x).length;f.push(show({[len-1]:'cur'},{},`digit = x % 10 = ${d}`,d));
+   rev=rev*10+d;f.push(show({[len-1]:'dim'},{[dg(rev).length-1]:'ok'},`rev = rev × 10 + ${d} = ${rev}`,d));x=Math.trunc(x/10);
+   f.push(show({},{},`x = x / 10 = ${x}`));}
+  const eq=num===rev;f.push(F([R('x',['0'],{}),R('rev',dg(rev),rng(0,dg(rev).length-1,eq?'ok':'bad'))],[['num',num],['rev',rev]],`num (${num}) ${eq?'==':'≠'} rev (${rev}), so return ${eq}.`));return f},
+ 1672(acc){const f=[],tot=[];let max=0;
+  const rows=(i,j,st)=>acc.map((r,k)=>R('c'+k,r.slice(),k<i?rng(0,r.length-1,st[k]||'dim'):k===i?{...rng(0,j-1,'ok'),...(j<r.length?{[j]:'cur'}:{})}:{}));
+  const st={};f.push(F(rows(-1,0,st),[['max',0]],'Each row is a customer. Sum each row, keep the biggest.'));
+  acc.forEach((r,i)=>{let t=0;r.forEach((v,j)=>{t+=v;f.push(F(rows(i,j,st),[['total',t],['max',max]],`total += accounts[${i}][${j}] (${v}), so total = ${t}`,[{t:'totals',e:tot.slice()}]))});
+   const nb=t>max;tot.push([`customer ${i}`,t]);if(nb)max=t;st[i]=nb?'ok':'dim';
+   f.push(F(rows(i+1,0,st),[['total',t],['max',max]],nb?`Customer ${i}: ${t} > old max, so max = ${t}`:`Customer ${i}: ${t} is not bigger, so max stays ${max}`,[{t:'totals',e:tot.slice(),h:`customer ${i}`}]))});
+  f.push(F(rows(acc.length,0,st),[['max',max]],`Done. Return ${max}. O(m×n) time, O(1) space.`,[{t:'totals',e:tot.slice()}]));return f},
+ 485(n){const f=[];let c=0,m=0,st=0;
+  f.push(F([R('nums',n.slice())],[['count',0],['max',0]],'count = current run of 1s, max = best run so far.'));
+  n.forEach((v,i)=>{if(v===1){c++;if(c===1)st=i;const nb=c>m;if(nb)m=c;f.push(F([R('nums',n.slice(),{...rng(st,i-1,'ok'),[i]:'cur'},{i})],[['count',c],['max',m]],`nums[${i}] = 1, so count = ${c}${nb?`, new max = ${m}`:''}`))}
+   else{c=0;f.push(F([R('nums',n.slice(),{[i]:'bad'},{i})],[['count',0],['max',m]],`nums[${i}] = 0, so the run breaks: count = 0`))}});
+  f.push(F([R('nums',n.slice())],[['max',m]],`Return ${m}. max is updated while the run grows, so a run at the end still counts.`));return f},
+ 27(n,val){const a=n.slice(),f=[];let k=0;
+  f.push(F([R('nums',a.slice(),{},{i:0,k:0})],[['val',val],['k',0]],'i reads every element; k marks the next free spot.'));
+  for(let i=0;i<a.length;i++){const kept=rng(0,k-1,'done');
+   if(a[i]!==val){f.push(F([R('nums',a.slice(),{...kept,[i]:'cur'},{i,k})],[['val',val],['k',k]],`nums[${i}] = ${a[i]} ≠ ${val}, so keep it: write to nums[${k}]`));
+    a[k]=a[i];f.push(F([R('nums',a.slice(),{...rng(0,k,'done'),[k]:'ok'},{i,k})],[['val',val],['k',k+1]],`nums[${k}] = ${a[k]}, then k++`));k++;}
+   else f.push(F([R('nums',a.slice(),{...kept,[i]:'bad'},{i,k})],[['val',val],['k',k]],`nums[${i}] = ${val}, so skip it. Only i moves.`));}
+  f.push(F([R('nums',a.slice(),{...rng(0,k-1,'done'),...rng(k,a.length-1,'dim')})],[['k',k]],`Return k = ${k}. LeetCode only checks the first ${k} boxes.`));return f},
+ 1480(n){const a=n.slice(),f=[];
+  f.push(F([R('nums',a.slice())],[],'Each box becomes: itself + the running total before it.'));
+  for(let i=1;i<a.length;i++){f.push(F([R('nums',a.slice(),{...rng(0,i-2,'done'),[i-1]:'ok',[i]:'cur'},{i})],[['i',i]],`nums[${i}] = ${a[i]} + nums[${i-1}] (${a[i-1]})`));
+   a[i]+=a[i-1];f.push(F([R('nums',a.slice(),{...rng(0,i-1,'done'),[i]:'ok'},{i})],[['i',i]],`nums[${i}] = ${a[i]}`));}
+  f.push(F([R('nums',a.slice(),rng(0,a.length-1,'done'))],[],'Done, in place. O(n) time, O(1) space.'));return f},
+ 303(n,qs){const a=n.slice(),f=[];
+  f.push(F([R('array',a.slice())],[],'Constructor: build running totals once.'));
+  for(let i=1;i<a.length;i++){a[i]+=a[i-1];f.push(F([R('array',a.slice(),{...rng(0,i-1,'done'),[i]:'ok'},{i})],[['i',i]],`prefix[${i}] = ${a[i]}`));}
+  f.push(F([R('array',a.slice(),rng(0,a.length-1,'done'))],[],'Setup finished. Now every sumRange is one subtraction.'));
+  qs.forEach(([l,r])=>{const ans=l===0?a[r]:a[r]-a[l-1];
+   f.push(F([R('array',a.slice(),{[r]:'ok',...(l>0?{[l-1]:'bad'}:{})},l>0?{'l-1':l-1,r}:{r})],[['left',l],['right',r],['answer',ans]],
+    l===0?`sumRange(0, ${r}): left is 0, so the answer is prefix[${r}] = ${ans}`:`sumRange(${l}, ${r}) = prefix[${r}] − prefix[${l-1}] = ${a[r]} − (${a[l-1]}) = ${ans}`))});return f},
+ 217(n){const f=[],seen=[];const B=h=>[{t:'seen (HashSet)',e:seen.map(v=>[v,'']),h}];
+  f.push(F([R('nums',n.slice())],[],'Walk once. For each number, ask the set: have I seen you?',B()));
+  for(let i=0;i<n.length;i++){const v=n[i];
+   if(seen.includes(v)){f.push(F([R('nums',n.slice(),{[i]:'bad',[n.indexOf(v)]:'bad'},{i})],[],`${v} is already in seen, so return true (early exit).`,B(v)));return f}
+   f.push(F([R('nums',n.slice(),{[i]:'cur'},{i})],[],`Is ${v} in seen? No.`,B()));seen.push(v);
+   f.push(F([R('nums',n.slice(),{[i]:'ok'},{i})],[],`Remember it: seen.add(${v})`,B(v)));}
+  f.push(F([R('nums',n.slice(),rng(0,n.length-1,'done'))],[],'The loop finished, so there are no duplicates. Return false.',B()));return f},
+ 242(s,t){const f=[],A=new Map(),Bm=new Map();const ent=m=>[...m].sort().map(([k,v])=>[`'${k}'`,v]);
+  const bx=(ha,hb)=>[{t:'real (from s)',e:ent(A),h:ha},{t:'mayBe (from t)',e:ent(Bm),h:hb}];
+  const rows=(hs,ht)=>[R('s',[...s],hs),R('t',[...t],ht)];
+  f.push(F(rows({},{}),[],'Count the letters of each string with makeItToHashMap.',bx()));
+  [...s].forEach((c,i)=>{A.set(c,(A.get(c)||0)+1);f.push(F(rows({...rng(0,i-1,'done'),[i]:'cur'},{}),[],`real.put('${c}', getOrDefault + 1) → ${A.get(c)}`,bx(`'${c}'`)))});
+  [...t].forEach((c,i)=>{Bm.set(c,(Bm.get(c)||0)+1);f.push(F(rows(rng(0,s.length-1,'done'),{...rng(0,i-1,'done'),[i]:'cur'}),[],`mayBe.put('${c}', getOrDefault + 1) → ${Bm.get(c)}`,bx(null,`'${c}'`)))});
+  const eq=A.size===Bm.size&&[...A].every(([k,v])=>Bm.get(k)===v);
+  f.push(F(rows(rng(0,s.length-1,eq?'ok':'bad'),rng(0,t.length-1,eq?'ok':'bad')),[],`real.equals(mayBe) is ${eq}: ${eq?'same letters, same counts. Anagram!':'the counts differ.'}`,bx()));return f},
+ 1(n,tg){const f=[],map=new Map();const B=h=>[{t:'map (number → index)',e:[...map].map(([k,v])=>[k,v]),h}];
+  f.push(F([R('nums',n.slice())],[['target',tg]],'For each number, ask: have I already seen target − number?',B()));
+  for(let i=0;i<n.length;i++){const need=tg-n[i];
+   f.push(F([R('nums',n.slice(),{[i]:'cur'},{i})],[['target',tg],['need',need]],`need = ${tg} − ${n[i]} = ${need}. Is ${need} a key in the map?`,B()));
+   if(map.has(need)){const j=map.get(need);f.push(F([R('nums',n.slice(),{[j]:'ok',[i]:'ok'},{i})],[['target',tg],['need',need]],`Yes! ${need} was at index ${j}, so return [${j}, ${i}].`,B(need)));return f}
+   map.set(n[i],i);f.push(F([R('nums',n.slice(),{[i]:'dim'},{i})],[['target',tg],['need',need]],`No. Remember it: put ${n[i]} → ${i}`,B(n[i])));}
+  return f},
+ 383(note,mag){const f=[],cnt=new Map();const ent=()=>[...cnt].sort().map(([k,v])=>[`'${k}'`,v]);const B=h=>[{t:'n[ ] letter counts',e:ent(),h}];
+  const rows=(hn,hm)=>[R('note',[...note],hn),R('magazine',[...mag],hm)];
+  f.push(F(rows({},{}),[],'First count every letter in the magazine (what is available).',B()));
+  [...mag].forEach((c,i)=>{cnt.set(c,(cnt.get(c)||0)+1);f.push(F(rows({},{...rng(0,i-1,'done'),[i]:'cur'}),[],`n['${c}']++ → ${cnt.get(c)}`,B(`'${c}'`)))});
+  for(let i=0;i<note.length;i++){const c=note[i],have=cnt.get(c)||0;
+   if(have===0){f.push(F(rows({...rng(0,i-1,'ok'),[i]:'bad'},rng(0,mag.length-1,'dim')),[],`The note needs '${c}' but n['${c}'] is 0, so return false.`,B(`'${c}'`)));return f}
+   cnt.set(c,have-1);f.push(F(rows({...rng(0,i-1,'ok'),[i]:'cur'},rng(0,mag.length-1,'dim')),[],`Use one '${c}': n['${c}']-- → ${have-1}`,B(`'${c}'`)));}
+  f.push(F(rows(rng(0,note.length-1,'ok'),rng(0,mag.length-1,'dim')),[],'Nothing went negative, so return true. The order of letters never mattered.',B()));return f}
+};
+
+/* ================= DATA: my solved problems (add one per new solve) ================= */
+const P=[
+ {n:344,t:'Reverse String',d:'Easy',day:4,date:'18 Nov',week:1,p:'P2',c:'solo',slug:'reverse-string',
+  one:'Swap the two ends, then walk inward until the pointers meet.',
+  ex:[['"hello"',['hello']],['"Hannah"',['Hannah']]],
+  code:`class Solution {
+    public void reverseString(char[] s) {
+        int length = s.length;
+        int left = 0;
+        int right = length - 1;
+        while (left < right) {
+            char temp = s[left];
+            s[left] = s[right];
+            s[right] = temp;
+            left++;
+            right--;
+        }
+    }
+}`,ti:'O(n)',tw:'n/2 swaps',sp:'O(1)',sw:'left, right, temp',
+  trick:'My first try printed the string backwards. LeetCode checks the array, not printed output.',
+  key:'"In place" works because arrays are passed by reference.'},
+ {n:9,t:'Palindrome Number',d:'Easy',day:5,date:'19 Nov',week:1,p:'P8',c:'hint',slug:'palindrome-number',
+  one:'Reverse the digits with % 10 and / 10, then compare with the original.',
+  ex:[['121',[121]],['-121',[-121]],['10',[10]]],
+  code:`class Solution {
+    public boolean isPalindrome(int x) {
+        int num = x;
+        long rev = 0;
+        if (x < 0) return false;
+        while (x != 0) {
+            rev = rev * 10 + x % 10;
+            x = x / 10;
+        }
+        return num == rev;
+    }
+}`,ti:'O(log n)',tw:'one loop per digit',sp:'O(1)',sw:'num and rev',
+  trick:'-121 returned true at first (in Java -121 % 10 is -1). Needed a hint for rev = rev * 10 + digit.',
+  key:'An int has no leading zeros, so 10 reversed is 1. long rev avoids overflow.'},
+ {n:1672,t:'Richest Customer Wealth',d:'Easy',day:6,date:'21 Nov',week:2,p:'P1',c:'solo',slug:'richest-customer-wealth',
+  one:'Sum each row, and keep only the biggest sum.',
+  ex:[['[[1,5],[7,3],[3,5]]',[[[1,5],[7,3],[3,5]]]],['[[1,2,3],[3,2,1]]',[[[1,2,3],[3,2,1]]]]],
+  code:`class Solution {
+    public int maximumWealth(int[][] accounts) {
+        int max = 0;
+        for (int i = 0; i < accounts.length; i++) {
+            int total = 0;
+            for (int j = 0; j < accounts[i].length; j++) {
+                total = total + accounts[i][j];
+            }
+            if (total > max) {
+                max = total;
+            }
+        }
+        return max;
+    }
+}`,ti:'O(m × n)',tw:'every cell once',sp:'O(1)',sw:'max and total',
+  trick:'First version stored every total in an array (O(m) space) and used accounts[0].length.',
+  key:'Store only the best so far. That improved space, not time.'},
+ {n:485,t:'Max Consecutive Ones',d:'Easy',day:7,date:'23 Nov',week:2,p:'P1',c:'solo',slug:'max-consecutive-ones',
+  one:'Count the current run of 1s; remember the longest run.',
+  ex:[['[1,1,0,1,1,1]',[[1,1,0,1,1,1]]],['[1,0,1,1,0,1]',[[1,0,1,1,0,1]]]],
+  code:`class Solution {
+    public int findMaxConsecutiveOnes(int[] nums) {
+        int count = 0;
+        int max = 0;
+        for (int i = 0; i < nums.length; i++) {
+            if (nums[i] == 1) {
+                count++;
+                if (count > max) {
+                    max = count;
+                }
+            } else {
+                count = 0;
+            }
+        }
+        return max;
+    }
+}`,ti:'O(n)',tw:'one pass',sp:'O(1)',sw:'count and max',
+  trick:'Nothing. I avoided updating max only when a 0 appears.',
+  key:'Update max while the run grows, so a run at the end still counts.'},
+ {n:27,t:'Remove Element',d:'Easy',day:8,date:'24 Nov',week:2,p:'P3',c:'hint',redo:true,slug:'remove-element',
+  one:'Reader i scans everything; writer k keeps only the good values.',
+  ex:[['[0,1,2,2,3,0,4,2], val 2',[[0,1,2,2,3,0,4,2],2]],['[3,2,2,3], val 3',[[3,2,2,3],3]]],
+  code:`class Solution {
+    public int removeElement(int[] nums, int val) {
+        int k = 0;
+        for (int i = 0; i < nums.length; i++) {
+            if (nums[i] != val) {
+                nums[k] = nums[i];
+                k++;
+            }
+        }
+        return k;
+    }
+}`,ti:'O(n)',tw:'one pass',sp:'O(1)',sw:'i and k',
+  trick:'Wrote if (i == val): compared the index instead of the value.',
+  key:'LeetCode only checks the first k boxes.'},
+ {n:1480,t:'Running Sum of 1d Array',d:'Easy',day:9,date:'25 Nov',week:2,p:'P4',c:'solo',slug:'running-sum-of-1d-array',
+  one:'Each box adds the running total before it.',
+  ex:[['[1,2,3,4]',[[1,2,3,4]]],['[3,1,2,10,1]',[[3,1,2,10,1]]]],
+  code:`class Solution {
+    public int[] runningSum(int[] nums) {
+        for (int i = 1; i < nums.length; i++) {
+            nums[i] = nums[i] + nums[i - 1];
+        }
+        return nums;
+    }
+}`,ti:'O(n)',tw:'one pass',sp:'O(1)',sw:'in place',
+  trick:'Nothing. Starting at i = 1 avoided nums[-1].',
+  key:'Reusing the answer just computed is a preview of dynamic programming.'},
+ {n:303,t:'Range Sum Query',d:'Easy',day:9,date:'26 Nov',week:2,p:'P4',c:'sol',redo:true,slug:'range-sum-query-immutable',
+  one:'Build running totals once; answer each range with one subtraction.',
+  ex:[['[-2,0,3,-5,2,-1]',[[-2,0,3,-5,2,-1],[[0,2],[2,5],[0,5]]]],['[2,4,6,8,10]',[[2,4,6,8,10],[[1,3],[0,2]]]]],
+  code:`class NumArray {
+
+    int[] array;
+
+    public NumArray(int[] nums) {
+        for (int i = 1; i < nums.length; i++) {
+            nums[i] += nums[i - 1];
+        }
+        array = nums;
+    }
+
+    public int sumRange(int left, int right) {
+        if (left == 0) {
+            return array[right];
+        }
+        return array[right] - array[left - 1];
+    }
+}`,ti:'O(1) / query',tw:'O(n) once in the constructor',sp:'O(1)',sw:'array = nums copies the address',
+  trick:'Had forgotten constructors (relearned with the Wallet example). The null in the output is the constructor call.',
+  key:'sum(l..r) = prefix[r] − prefix[l−1]. Rebuilt from memory on review day.'},
+ {n:217,t:'Contains Duplicate',d:'Easy',day:11,date:'30 Nov',week:3,p:'P5',c:'solo',slug:'contains-duplicate',
+  one:'Ask a HashSet "seen you before?" for each number.',
+  ex:[['[1,2,3,1]',[[1,2,3,1]]],['[1,2,3,4]',[[1,2,3,4]]]],
+  code:`class Solution {
+    public boolean containsDuplicate(int[] nums) {
+        Set<Integer> array = new HashSet<>();
+        for (int i = 0; i < nums.length; i++) {
+            if (array.contains(nums[i])) return true;
+            array.add(nums[i]);
+        }
+        if (array.size() == nums.length) return false;
+        else return true;
+    }
+}`,ti:'O(n)',tw:'O(1) lookups',sp:'O(n)',sw:'the set can grow to n',
+  trick:'My first idea compared set.size() with nums.length: it worked, but couldn\'t stop early.',
+  key:'Return the moment a duplicate appears. If the loop finishes, just return false.'},
+ {n:242,t:'Valid Anagram',d:'Easy',day:12,date:'1 Dec',week:3,p:'P7',c:'solo',redo:true,slug:'valid-anagram',
+  one:'Count the letters in both strings; the counts must match.',
+  ex:[['"anagram" / "nagaram"',['anagram','nagaram']],['"rat" / "car"',['rat','car']]],
+  code:`class Solution {
+    public boolean isAnagram(String s, String t) {
+        Map<Character, Integer> real = makeItToHashMap(s);
+        Map<Character, Integer> mayBe = makeItToHashMap(t);
+
+        return real.equals(mayBe);
+    }
+
+    public Map<Character, Integer> makeItToHashMap(String s) {
+        Map<Character, Integer> checker = new HashMap<>();
+        for (char c : s.toCharArray()) {
+            checker.put(c, checker.getOrDefault(c, 0) + 1);
+        }
+        return checker;
+    }
+}`,ti:'O(n)',tw:'one pass per string',sp:'O(1)',sw:'at most 26 keys',
+  trick:'Nothing. Wrote a clean helper method (DRY).',
+  key:'Space counts distinct keys. 26 letters is a fixed limit, so O(1). Redo 12 Dec: int[26], count up for s, down for t, fail fast when a box goes below 0.'},
+ {n:1,t:'Two Sum',d:'Easy',day:13,date:'2 Dec',week:3,p:'P6',c:'hint',redo:true,slug:'two-sum',
+  one:'For each number, look up target − number in a map of numbers already seen.',
+  ex:[['[2,7,11,15], 9',[[2,7,11,15],9]],['[3,2,4], 6',[[3,2,4],6]],['[3,3], 6',[[3,3],6]]],
+  code:`class Solution {
+    public int[] twoSum(int[] nums, int target) {
+
+        Map<Integer, Integer> map = new HashMap<Integer, Integer>();
+
+        for (int i = 0; i < nums.length; i++) {
+            if (!map.containsKey(target - nums[i])) {
+                map.put(nums[i], i);
+            } else {
+                return new int[]{map.get(target - nums[i]), i};
+            }
+        }
+        return new int[]{};
+    }
+}`,ti:'O(n)',tw:'brute force was O(n²)',sp:'O(n)',sw:'space traded for speed',
+  trick:'Key/value flipped on day 13 (get returned null). The redo returned nums[i] instead of i.',
+  key:'Check before put, or [3,2,4] with target 6 pairs the 3 with itself.'},
+ {n:383,t:'Ransom Note',d:'Easy',day:14,date:'6 Dec',week:3,p:'P7',c:'hint',slug:'ransom-note',
+  one:'Count the magazine\'s letters, then spend them on the note.',
+  ex:[['"aa" / "aab"',['aa','aab']],['"aa" / "ab"',['aa','ab']]],
+  code:`class Solution {
+    public boolean canConstruct(String ransomNote, String magazine) {
+        int[] n = new int[26];
+        for (char c : magazine.toCharArray()) {
+            n[c - 'a']++;
+        }
+        for (char c : ransomNote.toCharArray()) {
+            if (n[c - 'a'] - 1 < 0) {
+                return false;
+            }
+            n[c - 'a']--;
+        }
+        return true;
+    }
+}`,ti:'O(n)',tw:'one pass per string',sp:'O(1)',sw:'26 boxes',
+  trick:'Worried letter order would break "aa" / "baa". After counting, order doesn\'t matter.',
+  key:'Count up, then count down: the same shape as Valid Anagram.'},
+ {n:125,t:'Valid Palindrome',d:'Easy',day:16,date:'7 Dec',week:4,p:'P2',c:'solo',slug:'valid-palindrome',
+  one:'Two pointers from both ends: skip junk, compare lowercase letters.',
+  ex:[['"Taco cat!"',['Taco cat!']],['"race a car"',['race a car']],['" "',[' ']]],
+  code:`class Solution {
+    public boolean isPalindrome(String s) {
+        int left = 0, right = s.length()-1;
+        while(left<right){
+            char l = Character.toLowerCase(s.charAt(left));
+            char r = Character.toLowerCase(s.charAt(right));
+            if(Character.isLetterOrDigit(l) && Character.isLetterOrDigit(r)){
+                if(l == r){
+                    left++;
+                    right--;
+                }
+                else return false;
+            }
+            else if(!Character.isLetterOrDigit(l)) left++;
+            else if(!Character.isLetterOrDigit(r)) right--;
+        }
+        return true;
+    }
+}`,ti:'O(n)',tw:'each step moves a pointer',sp:'O(1)',sw:'left, right, l, r',
+  trick:'Nothing! Solved first try. The last else-if can be a plain else (it is always true there).',
+  key:'Reverse String with two rules: skip non-letters, compare instead of swap. No new String needed.'},
+ {n:167,t:'Two Sum II (Sorted)',d:'Medium',day:17,date:'8 Dec',week:4,p:'P2',c:'solo',redo:true,slug:'two-sum-ii-input-array-is-sorted',
+  one:'Sum too big → right--. Too small → left++. Sorting makes every move safe.',
+  ex:[['[2,7,11,15], 9',[[2,7,11,15],9]],['[1,3,4,6,8,11], 10',[[1,3,4,6,8,11],10]],['[2,3,4], 6',[[2,3,4],6]]],
+  code:`class Solution {
+    public int[] twoSum(int[] numbers, int target) {
+        int left = 0, right = numbers.length-1;
+        if(numbers[left]+numbers[right] == target){
+            return new int[]{left+1, right+1};
+        }
+        while(left<right){
+            if(numbers[left]+numbers[right] == target){
+                return new int[]{left+1, right+1};
+            }
+            else if(numbers[left]+numbers[right]>target){
+                right--;
+            }
+            else{
+                left++;
+            }
+        }
+        return new int[]{};
+    }
+}`,ti:'O(n)',tw:'each step drops one number',sp:'O(1)',sw:'left, right',
+  trick:'The if before the loop repeats the loop\'s first check, so it can go. Store the sum in a variable.',
+  key:'Too big? The right number is useless even with the smallest partner, so drop it. No HashMap needed. Redo 22 Dec: clean from memory, both polishes applied.'},
+ {n:283,t:'Move Zeroes',d:'Easy',day:18,date:'10 Dec',week:4,p:'P3',c:'hint',slug:'move-zeroes',
+  one:'Writer k, reader i: swap every non-zero forward. Zeros drift to the back.',
+  ex:[['[0,1,0,3,12]',[[0,1,0,3,12]]],['[4,2,0]',[[4,2,0]]],['[0]',[[0]]]],
+  code:`class Solution {
+    public void moveZeroes(int[] nums) {
+        int k = 0;
+        for(int i = 0;i<nums.length;i++){
+            if(nums[i]!=0){
+                int temp = nums[k];
+                nums[k] = nums[i];
+                nums[i] = temp;
+                k++;
+            }
+        }
+    }
+}`,ti:'O(n)',tw:'one pass (my 2-loop version was 2n → still O(n))',sp:'O(1)',sw:'i and k',
+  trick:'Went backwards and swapped zeros with the last element. That breaks the order ([0,1,2] → [2,1,0]).',
+  key:'Same shape as 27. First a copy + cleanup loop, then upgraded to one loop by swapping instead of copying.'},
+ {n:26,t:'Remove Duplicates from Sorted Array',d:'Easy',day:18,date:'11 Dec',week:4,p:'P3',c:'hint',slug:'remove-duplicates-from-sorted-array',
+  one:'Keep nums[i] only if it differs from the last kept number, nums[k-1].',
+  ex:[['[1,1,2]',[[1,1,2]]],['[0,0,1,1,1,2,2,3,3,4]',[[0,0,1,1,1,2,2,3,3,4]]],['[1,2,3]',[[1,2,3]]]],
+  code:`class Solution {
+    public int removeDuplicates(int[] nums) {
+        int k = 1;
+        for(int i = 1;i<nums.length;i++){
+            if(nums[k-1]==nums[i]){
+                    continue;
+            }
+            else{
+                nums[k] = nums[i];
+                k++;
+            }
+        }
+        return k;
+    }
+}`,ti:'O(n)',tw:'one pass',sp:'O(1)',sw:'i and k',
+  trick:'Compared nums[k] (the next EMPTY spot) instead of nums[k-1] (the last KEPT). On [1,2,3], k == i compared 2 with itself.',
+  key:'Writer k = next empty spot; k-1 = last kept. Sorted → duplicates sit together.'},
+ {n:1929,t:'Concatenation of Array',d:'Easy',day:3,date:'12 Dec',week:1,p:'P0',c:'solo',slug:'concatenation-of-array',
+  one:'New array of size 2n: ans[i] = nums[i] and ans[i + n] = nums[i].',
+  ex:[['[1,2,1]',[[1,2,1]]],['[1,3,2,1]',[[1,3,2,1]]]],
+  code:`class Solution {
+    public int[] getConcatenation(int[] nums) {
+        int l = nums.length;
+        int[] ans = new int[nums.length*2];
+        for(int i = 0;i<ans.length;i++){
+            if(i<nums.length){
+                ans[i] = nums[i];
+            }
+            else{
+                ans[i] = nums[nums.length-l];
+                l--;
+            }
+        }
+        return ans;
+    }
+}`,ti:'O(n)',tw:'2n steps',sp:'O(n)',sw:'the answer array (2n)',
+  trick:'Used an extra counter l for the second half. nums[i - n] does the same with no extra variable.',
+  key:'Catch-up from Day 3, solved solo. Simplest: one loop to n writing ans[i] and ans[i + n].'},
+ {n:88,t:'Merge Sorted Array',d:'Easy',day:19,date:'14 Dec',week:4,p:'P9',c:'sol',redo:true,slug:'merge-sorted-array',
+  one:'Three pointers from the back: the bigger of the two last numbers goes into the last empty slot.',
+  ex:[['[1,2,3,0,0,0] + [2,5,6]',[[1,2,3,0,0,0],3,[2,5,6],3]],['[4,5,6,0,0,0] + [1,2,3]',[[4,5,6,0,0,0],3,[1,2,3],3]],['[0] + [1]',[[0],0,[1],1]]],
+  code:`class Solution {
+    public void merge(int[] nums1, int m, int[] nums2, int n) {
+        int i = m-1;
+        int j = n-1;
+        int w = m+n-1;
+        while(j>= 0){
+            if(i>=0 && nums1[i] > nums2[j]){
+                nums1[w] = nums1[i];
+                i--;
+            }
+            else{
+                nums1[w] = nums2[j];
+                j--;
+            }
+            w--;
+        }
+    }
+}`,ti:'O(m + n)',tw:'each step fills one slot',sp:'O(1)',sw:'i, j, w',
+  trick:'Went front-to-back first: every write overwrote an unread number, and the ifs kept growing. My backwards attempt compared with the write spot, not the last real number.',
+  key:'Fill from the back, where the space is empty. Loop while nums2 has numbers; leftovers in nums1 are already in place. Redo 19 Dec: written perfectly from memory.'},
+ {n:11,t:'Container With Most Water',d:'Medium',day:19,date:'15 Dec',week:4,p:'P2',c:'solo',slug:'container-with-most-water',
+  one:'Start widest; always move the SHORTER line inward, keeping the best area.',
+  ex:[['[1,8,6,2,5,4,8,3,7]',[[1,8,6,2,5,4,8,3,7]]],['[1,1]',[[1,1]]],['[4,3,2,1,4]',[[4,3,2,1,4]]]],
+  code:`class Solution {
+    public int maxArea(int[] height) {
+        int area = 0, i = 0, j = height.length-1;
+        int minIndex;
+        while(i<j){
+            int min = (height[i]<height[j]) ? height[i] : height[j];
+            minIndex = (height[i]<height[j])? i : j;
+            int x = min * (j-i);
+            if(area < x){
+                area = x;
+            }
+            if(minIndex == i) i++;
+            else j--;
+
+        }
+        return area;
+    }
+}`,ti:'O(n)',tw:'each step moves one pointer',sp:'O(1)',sw:'i, j, area',
+  trick:'Nothing! Second Medium solved solo. Polish: Math.min / Math.max, and compare once: if (height[i] < height[j]) i++; else j--;',
+  key:'Keeping the short line can only lose: width shrinks and height can\'t rise above it. So the short line is done.'},
+ {n:643,t:'Maximum Average Subarray I',d:'Easy',day:21,date:'23 Dec',week:5,p:'P10',c:'hint',slug:'maximum-average-subarray-i',
+  one:'Slide a k-wide window: sum − leaving + entering. Divide by k once at the end.',
+  ex:[['[1,12,-5,-6,50,3], k=4',[[1,12,-5,-6,50,3],4]],['[-1,-2], k=1',[[-1,-2],1]],['[5], k=1',[[5],1]]],
+  code:`class Solution {
+    public double findMaxAverage(int[] nums, int k) {
+        double maxAvg = 0;
+        int index = 0, left = 0, right = k-1;
+        double sum = 0, avg = 0;
+        double newSum = 0;
+        while(left<nums.length){
+            if(left<=right){
+                sum+=nums[left];
+                left++;
+            }
+            else{
+                newSum = sum - (nums[index]) + (nums[left]);
+                avg = (newSum/k)<(sum/k)?(sum/k):(newSum/k);
+                sum = newSum;
+                right++;
+                left++;
+                index++;
+            }
+            if(left == k){
+                maxAvg = sum/k;
+            }
+            else if(avg>maxAvg){
+                maxAvg = avg;
+            }
+        }
+        return maxAvg;
+    }
+}`,ti:'O(n)',tw:'each number enters once, leaves once',sp:'O(1)',sw:'a few variables',
+  trick:'maxAvg started at 0: all-negative input returned 0, and with n == k the first window was never counted. Fixed by setting maxAvg from the first window.',
+  key:'Works, but busy. Cleaner: loop 1 builds the window, loop 2 slides (sum += nums[i] - nums[i-k]), track the best SUM, divide once.'},
+ {n:121,t:'Best Time to Buy and Sell Stock',d:'Easy',day:22,date:'28 Dec',week:5,p:'P1',c:'hint',slug:'best-time-to-buy-and-sell-stock',
+  one:'Walk left to right: keep the cheapest price so far and the best (today − cheapest).',
+  ex:[['[7,1,5,3,6,4]',[[7,1,5,3,6,4]]],['[7,6,4,3,1]',[[7,6,4,3,1]]]],
+  code:`class Solution {
+    public int maxProfit(int[] prices) {
+        int minPrice = prices[0], maxPrice = 0;
+        for(int i = 1;i<prices.length;i++){
+            if(minPrice>prices[i]){
+                minPrice = prices[i];
+            }
+            if((prices[i]-minPrice)>maxPrice) 
+            {
+                maxPrice = prices[i]-minPrice;
+            }
+        }
+        return maxPrice;
+    }
+}`,ti:'O(n)',tw:'one pass',sp:'O(1)',sw:'minPrice, maxPrice',
+  trick:'Nothing broke! Only the name: maxPrice really holds a profit, so maxProfit reads better.',
+  key:'To sell today, the best buy day is the cheapest day BEFORE today. Two running values in one loop.'}
+];
+const STUDY_DAYS=25,WEEKS_DONE=4;
+const REDO=[['167 Two Sum II','22 Dec','5 Jan','clean from memory (sum stored once, no pre-check)'],['88 Merge Sorted Array','19 Dec','2 Jan','perfect from memory, no blanks'],['283 Move Zeroes','10 Dec','15 Dec','needed the 27 template; then did the one-loop swap myself'],['1 Two Sum','6 Dec','9 Dec','needed hints on the redo'],['383 Ransom Note','6 Dec','9 Dec','needed a hint for loop 2'],['9 Palindrome Number','19 Nov','overdue','rev = rev × 10 + digit'],['242 Valid Anagram','12 Dec','26 Dec','int[26] redo from memory went well'],['303 Range Sum Query','28 Nov','19 Dec','redo went well'],['27 Remove Element','28 Nov','19 Dec','redo went well']];
+const MIST=[['Patching a broken approach','283, 88','if the shape is wrong, throw it away and start fresh'],['Index vs. value','27, Two Sum redo, 26','i is the room number, nums[i] is what\'s inside'],['HashMap key/value flipped','Two Sum','the key is what you search by'],['Printing instead of changing','344','LeetCode grades the data, not the console'],['Missed negative numbers','9, 643','test: negative, 0, empty, the very end'],['Wrong tool from memory','Two Sum redo','ask what the question really asks'],['Extra checks that never matter','27, 217, 167','can this line change the result?']];
+
+/* ================= DATA: skipped / bonus problems (move to P once solved) ================= */
+const TODO=[
+ {n:412,t:'Fizz Buzz',d:'Easy',day:2,why:'did it in onlinegdb, not on LeetCode',slug:'fizz-buzz',io:[['n = 3','["1","2","Fizz"]'],['n = 5','["1","2","Fizz","4","Buzz"]'],['n = 15','[…,"14","FizzBuzz"]']]},
+ {n:58,t:'Length of Last Word',d:'Easy',day:4,why:'skipped',slug:'length-of-last-word',io:[['s = "Hello World"','5'],['s = "   fly me   to   the moon  "','4'],['s = "luffy is still joyboy"','6']]},
+ {n:14,t:'Longest Common Prefix',d:'Easy',day:10,why:'bonus',slug:'longest-common-prefix',io:[['strs = ["flower","flow","flight"]','"fl"'],['strs = ["dog","racecar","car"]','""']]},
+ {n:387,t:'First Unique Character in a String',d:'Easy',day:12,why:'bonus',slug:'first-unique-character-in-a-string',io:[['s = "leetcode"','0'],['s = "loveleetcode"','2'],['s = "aabb"','-1']]},
+ {n:49,t:'Group Anagrams',d:'Medium',day:14,why:'carried over',slug:'group-anagrams',io:[['strs = ["eat","tea","tan","ate","nat","bat"]','[["bat"],["nat","tan"],["ate","eat","tea"]]'],['strs = [""]','[[""]]'],['strs = ["a"]','[["a"]]']]},
+ {n:205,t:'Isomorphic Strings',d:'Easy',day:15,why:'bonus',slug:'isomorphic-strings',io:[['s = "egg", t = "add"','true'],['s = "foo", t = "bar"','false'],['s = "paper", t = "title"','true']]}
+];
+
+/* ================= helpers ================= */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hl=code=>code.split('\n').map(line=>{const ci=line.indexOf('//');const a=ci<0?line:line.slice(0,ci),b=ci<0?'':line.slice(ci);
+  return esc(a).replace(/\b(class|public|int|long|char|boolean|void|for|while|if|else|return|new)\b/g,'<span class="k">$1</span>').replace(/\b(\d+)\b/g,'<span class="n">$1</span>')+(b?`<span class="c">${esc(b)}</span>`:'')}).join('\n');
+const byPat=k=>P.filter(p=>p.p===k);
+
+/* ================= visualizer (one per stage) ================= */
+const SPEED=[0,1900,1400,1000,700,420];
+function Player(root){
+  root.innerHTML=`<div class="ex"></div><div class="rows"></div><div class="side"><div class="vars"></div><div class="box"></div></div><p class="msg"></p>
+   <div class="ctl"><button data-a="reset" aria-label="Restart">⟲</button><button data-a="prev" aria-label="Previous step">◀</button><button data-a="play" class="play">Play</button><button data-a="next" aria-label="Next step">▶</button><span class="count"></span><label>Speed <input type="range" min="1" max="5" value="3"></label></div>`;
+  const q=s=>root.querySelector(s),rowsEl=q('.rows'),speed=q('input');
+  let frames=[],fi=0,timer=null,sig='',ptrEls=[],prob=null;
+  const paint=f=>{const s=f.rows.map(r=>r.label+':'+r.cells.length).join('|');
+    if(s!==sig){sig=s;ptrEls=[];rowsEl.innerHTML=f.rows.map(r=>`<div class="row"><span class="lbl">${esc(r.label)}</span><div class="track">${r.cells.map((c,ci)=>`<div class="cell"><span class="v"></span><span class="ix">${ci}</span></div>`).join('')}</div></div>`).join('')}
+    const tracks=[...rowsEl.querySelectorAll('.track')];
+    f.rows.forEach((r,ri)=>{const tr=tracks[ri],cells=tr.querySelectorAll('.cell');
+      r.cells.forEach((c,ci)=>{const el=cells[ci],v=el.firstChild,txt=String(c);let pop=false;
+        if(v.textContent!==txt){pop=v.textContent!=='';v.textContent=txt}
+        el.className='cell'+(r.hi[ci]?' '+r.hi[ci]:'');if(pop){void el.offsetWidth;el.classList.add('pop')}});
+      const map=ptrEls[ri]||(ptrEls[ri]={}),names=Object.keys(r.ptr);
+      for(const k of Object.keys(map))if(!names.includes(k)){map[k].remove();delete map[k]}
+      const taken={};names.forEach(k=>{const idx=r.ptr[k];let el=map[k];
+        if(!el){el=document.createElement('span');el.className='ptr';el.textContent=k;tr.appendChild(el);map[k]=el}
+        const bot=!!taken[idx]||k==='k';taken[idx]=1;el.classList.toggle('bot',bot);
+        el.style.transform=`translateX(calc(${idx} * (var(--cw) + var(--gap))))`})});
+    q('.vars').innerHTML=(f.vars.length?'<p class="panelt">Variables</p>':'')+f.vars.map(([k,v])=>`<span class="v">${esc(k)} = ${esc(v)}</span>`).join('');
+    q('.box').innerHTML=f.box.map(b=>`<p class="panelt">${esc(b.t)}</p>`+(b.e.length?b.e.map(([k,v])=>`<span class="v${b.h!==undefined&&b.h!==null&&String(b.h)===String(k)?' hi':''}">${esc(k)}${v!==''?' → '+esc(v):''}</span>`).join(''):'<span class="v" style="opacity:.5">empty</span>')).join('');
+    q('.msg').textContent=f.msg;q('.count').textContent=`Step ${fi+1} of ${frames.length}`};
+  const stop=()=>{clearInterval(timer);timer=null;q('.play').textContent='Play'};
+  const go=i=>{fi=Math.max(0,Math.min(frames.length-1,i));paint(frames[fi]);if(fi===frames.length-1)stop()};
+  const play=()=>{if(timer){stop();return}if(fi>=frames.length-1)go(0);q('.play').textContent='Pause';timer=setInterval(()=>go(fi+1),SPEED[+speed.value])};
+  const load=(p,exi)=>{stop();prob=p;sig='';ptrEls=[];frames=SIM[p.n](...JSON.parse(JSON.stringify(p.ex[exi][1])));
+    q('.ex').innerHTML=p.ex.map((e,i)=>`<button data-x="${i}" class="${i===exi?'on':''}">${esc(e[0])}</button>`).join('');go(0)};
+  root.addEventListener('click',e=>{const x=e.target.closest('[data-x]');if(x){load(prob,+x.dataset.x);return}
+    const a=e.target.closest('[data-a]')?.dataset.a;if(a==='play')play();if(a==='next'){stop();go(fi+1)}if(a==='prev'){stop();go(fi-1)}if(a==='reset'){stop();go(0)}});
+  speed.addEventListener('input',()=>{if(timer){stop();play()}});
+  return{load,stop,step:d=>{stop();go(fi+d)},play}}
+const pPlayer=Player($('pStage')),tPlayer=Player($('tStage'));
+
+/* ================= static parts ================= */
+const used=Object.keys(PAT).filter(k=>byPat(k).length);
+$('stats').innerHTML=[[P.length,'problems'],[used.length,'patterns'],[STUDY_DAYS,'study days'],[P.filter(p=>p.redo).length,'redone from memory']].map(([b,s])=>`<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
+const WN=['Java','Big-O','Hashing','Two ptrs','Window','Bin search','Sorting','Lists','Stacks','Trees','Heaps','Graphs','DP','Sprint'];
+$('weeks').innerHTML=WN.map((w,i)=>`<div class="wk ${i<WEEKS_DONE?'on':i===WEEKS_DONE?'next':''}" title="Week ${i+1}: ${w}">${w}</div>`).join('');
+$('cP').textContent=P.length;$('cT').textContent=used.length;
+const weeks=[...new Set(P.map(p=>p.week))];
+$('pList').innerHTML=weeks.map(w=>`<h3>Week ${w}</h3>`+P.filter(p=>p.week===w).map(p=>`<button class="it" data-p="${p.n}"><span class="dot" style="background:${PAT[p.p].col}"></span><span><span class="t">${p.n}. ${esc(p.t)}</span><small>Day ${p.day} · ${esc(PAT[p.p].name)}</small></span><span class="n">${p.date}</span></button>`).join('')).join('');
+$('tList').innerHTML='<h3>Learned</h3>'+used.map(k=>`<button class="it" data-t="${k}"><span class="dot" style="background:${PAT[k].col}"></span><span class="t">${esc(PAT[k].name)}</span><span class="n">${byPat(k).length} solved</span></button>`).join('')
+  +'<h3>Coming up</h3>'+SOON.map(([s,w])=>`<div class="it off"><span class="dot" style="background:var(--line)"></span><span class="t">${esc(s)}</span><span class="n">Week ${w}</span></div>`).join('');
+$('cX').textContent=TODO.length;
+$('todo').innerHTML=TODO.map(x=>`<div class="tc"><div class="th"><h3>${x.n}. ${esc(x.t)}</h3><small>Day ${x.day} · ${esc(x.why)}</small></div>
+  <div><span class="chip${x.d==='Medium'?' d-med':''}">${x.d}</span></div>
+  <div class="io"><div class="iohead" style="background:none;border:0;padding:0 12px;font:500 13px Inter;color:var(--mute)"><span>Input</span><span></span><span>Output</span></div>${x.io.map(([i,o])=>`<div><code>${esc(i)}</code><span class="arr">→</span><code class="out">${esc(o)}</code></div>`).join('')}</div>
+  <a class="chip go" href="https://leetcode.com/problems/${x.slug}/">Solve on LeetCode ↗</a></div>`).join('');
+$('redo').innerHTML=REDO.map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td><td class="due">${r[2]}</td><td>${esc(r[3])}</td></tr>`).join('');
+$('mist').innerHTML=MIST.map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+
+/* ================= views ================= */
+let curP=null,curT=null;
+const showProblem=n=>{const p=P.find(x=>x.n===+n)||P[P.length-1],pt=PAT[p.p];curP=p;
+  $('pDetail').style.setProperty('--pc',pt.col);
+  document.querySelectorAll('[data-p]').forEach(e=>e.classList.toggle('sel',+e.dataset.p===p.n));
+  $('pTitle').textContent=`${p.n}. ${p.t}`;
+  $('pChips').innerHTML=`<button class="chip pat" data-t="${p.p}">${esc(pt.name)}</button><span class="chip">${p.d}</span><span class="chip">Day ${p.day} · ${p.date}</span><span class="chip">${CONF[p.c]}</span>${p.redo?'<span class="chip">redone from memory</span>':''}<a class="chip" href="https://leetcode.com/problems/${p.slug}/">LeetCode ↗</a>`;
+  $('pIdea').innerHTML=`<small>The idea in one line</small>${esc(p.one)}`;
+  $('pBigo').innerHTML=`<div><span>Time</span><b>${esc(p.ti)}</b><span>${esc(p.tw)}</span></div><div><span>Space</span><b>${esc(p.sp)}</b><span>${esc(p.sw)}</span></div>`;
+  $('pCode').innerHTML=hl(p.code);
+  $('pNotes').innerHTML=`<div class="note warn"><strong>What tricked me</strong>${esc(p.trick)}</div><div class="note"><strong>Key insight</strong>${esc(p.key)}</div>`;
+  pPlayer.load(p,0)};
+const showPattern=k=>{const t=PAT[k]&&byPat(k).length?k:used[0],pt=PAT[t];curT=t;const ps=byPat(t);
+  $('tDetail').style.setProperty('--pc',pt.col);
+  document.querySelectorAll('[data-t].it').forEach(e=>e.classList.toggle('sel',e.dataset.t===t));
+  $('tTitle').textContent=pt.name;
+  $('tIdea').innerHTML=`<small>The idea in one line</small>${esc(pt.idea)}`;
+  $('tWhen').innerHTML=pt.when.map(w=>`<span>“${esc(w)}”</span>`).join('');
+  $('tBigo').innerHTML=`<div><span>Time</span><b>${esc(pt.ti)}</b></div><div><span>Space</span><b>${esc(pt.sp)}</b></div>`;
+  $('tCode').innerHTML=hl(pt.tpl);$('tTrap').textContent=pt.trap;
+  $('tProbs').innerHTML=ps.map(p=>`<button class="chip" data-p="${p.n}">${p.n}. ${esc(p.t)}</button>`).join('');
+  $('tDemoH').textContent=`Watch it work: ${ps[0].n}. ${ps[0].t}`;tPlayer.load(ps[0],0)};
+const VIEWS={problems:'vProblems',patterns:'vPatterns',practice:'vPractice',review:'vReview'};
+const setTab=v=>{for(const [k,id] of Object.entries(VIEWS))$(id).hidden=k!==v;
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===v));if(v!=='problems')pPlayer.stop();if(v!=='patterns')tPlayer.stop()};
+const route=()=>{const h=location.hash.slice(1);let m;
+  if(m=h.match(/^p(\d+)$/)){setTab('problems');showProblem(m[1])}
+  else if(m=h.match(/^pat-(p\d)$/i)){setTab('patterns');showPattern(m[1].toUpperCase())}
+  else if(h==='patterns'){setTab('patterns');showPattern(curT||used[0])}
+  else if(h==='review')setTab('review');
+  else if(h==='practice')setTab('practice');
+  else{setTab('problems');showProblem(curP?curP.n:P[P.length-1].n)}};
+const nav=h=>{if(location.hash==='#'+h)route();else location.hash=h};
+document.addEventListener('click',e=>{const tab=e.target.closest('[data-tab]');if(tab){const v=tab.dataset.tab;nav(v==='problems'?'p'+(curP?curP.n:P[P.length-1].n):v==='patterns'?'pat-'+(curT||used[0]).toLowerCase():v);return}
+  const p=e.target.closest('[data-p]');if(p){nav('p'+p.dataset.p);window.scrollTo({top:0,behavior:'smooth'});return}
+  const t=e.target.closest('[data-t]');if(t){nav('pat-'+t.dataset.t.toLowerCase());window.scrollTo({top:0,behavior:'smooth'})}});
+$('bCopy').onclick=()=>{navigator.clipboard.writeText(curP.code).then(()=>{$('bCopy').textContent='Copied';setTimeout(()=>$('bCopy').textContent='Copy',1500)}).catch(()=>{$('bCopy').textContent='Select the code to copy'})};
+document.addEventListener('keydown',e=>{if(e.target.closest('input,button'))return;const pl=!$('vProblems').hidden?pPlayer:!$('vPatterns').hidden?tPlayer:null;if(!pl)return;
+  if(e.key==='ArrowRight')pl.step(1);if(e.key==='ArrowLeft')pl.step(-1);if(e.key===' '){e.preventDefault();pl.play()}});
+window.addEventListener('hashchange',route);
+route();
+}
+</script>
+</body>
+</html>

@@ -45,6 +45,7 @@ const NAV: NavEntry[] = [
       { href: '/calendar', label: 'Calendar', icon: '📅', hint: 'Occasions, bills, EMIs and reminders' },
       { href: '/documents', label: 'Documents', icon: '🗂️', hint: 'Your private file vault' },
       { href: '/notes', label: 'Notes', icon: '📝', hint: 'Quick notes' },
+      { href: '/learn', label: 'LeetCode Journey', icon: '🧩', hint: 'Solved problems and patterns, animated' },
     ],
   },
   {
