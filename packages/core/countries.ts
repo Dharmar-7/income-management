@@ -97,6 +97,35 @@ export const countryOf = (code: string): Country | undefined => BY_CODE.get(code
 
 // The Jobs `where` value is one string: 'remote', 'all', or a comma-joined list of
 // country codes (e.g. 'jp,kr'). This renders it as a short, human label for chips.
+/** The Jobs location a fresh search starts on: every major market, remote included. */
+export const DEFAULT_WHERE = 'all';
+
+/**
+ * Saved Jobs filters from before "All" became the default (no `v`, or v < 2)
+ * still hold the old default 'remote'. Move those to 'all' once; after that the
+ * user's own choice (including Remote) is kept.
+ */
+export function migrateSavedWhere(where: unknown, version: unknown): string | undefined {
+  if (typeof where !== 'string' || !where) return undefined;
+  if (version !== 2 && where === 'remote') return DEFAULT_WHERE;
+  return where;
+}
+
+/**
+ * Countries the user picked that came back with no jobs, e.g. "🇯🇵 Japan" —
+ * so the results can say so instead of silently showing none from there.
+ * `counts` is the /jobs response's per-country tally (absent on older servers).
+ */
+export function emptyCountries(counts: Record<string, number> | undefined, where: string): string[] {
+  if (!counts || where === 'all' || where === 'remote') return [];
+  return Object.entries(counts)
+    .filter(([, n]) => n === 0)
+    .map(([code]) => {
+      const c = countryOf(code);
+      return c ? `${c.flag} ${c.name}` : code.toUpperCase();
+    });
+}
+
 export function summarizeWhere(where: string): string {
   if (where === 'remote') return '🌍 Remote';
   if (where === 'all') return '🌐 All major markets';
