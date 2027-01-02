@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsNumber, Min, MaxLength } from 'class-validator';
+import { IsOptional, IsString, IsNumber, Min, MaxLength, IsBoolean } from 'class-validator';
 
 // Only these fields are editable on a recurring bill (see RecurringService.update).
 export class UpdateRecurringDto {
@@ -11,6 +11,10 @@ export class UpdateRecurringDto {
   @IsNumber()
   @Min(0.01)
   amount?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  variableAmount?: boolean;
 
   @IsOptional()
   @IsString()

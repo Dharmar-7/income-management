@@ -75,6 +75,50 @@ describe('dailyScore', () => {
   });
 });
 
+describe('HabitsService archive', () => {
+  function make(habits: unknown[] = []) {
+    const prisma = {
+      resolveUserId: jest.fn().mockResolvedValue('u1'),
+      habit: {
+        findMany: jest.fn().mockResolvedValue(habits),
+        findFirst: jest.fn().mockResolvedValue({ id: 'h1', userId: 'u1' }),
+        count: jest.fn().mockResolvedValue(4),
+        update: jest.fn((args: unknown) => args),
+      },
+    };
+    return { service: new HabitsService(prisma as never), prisma };
+  }
+
+  it('lists only archived habits, newest first, with total check-ins and best streak', async () => {
+    const archivedAt = new Date('2026-12-30T10:00:00Z');
+    const { service, prisma } = make([{
+      id: 'h1', name: 'Run', icon: '🏃', color: 'green', updatedAt: archivedAt,
+      checkins: [{ day: '2026-12-01' }, { day: '2026-12-02' }, { day: '2026-12-03' }, { day: '2026-12-10' }],
+    }]);
+    const out = await service.getArchived('clerk1', '2026-12-31');
+    expect(prisma.habit.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'u1', isArchived: true }, orderBy: { updatedAt: 'desc' },
+    }));
+    expect(out).toEqual([{
+      id: 'h1', name: 'Run', icon: '🏃', color: 'green', archivedAt, totalCheckins: 4, longestStreak: 3,
+    }]);
+  });
+
+  it('archiving only flips the flag (check-ins are kept)', async () => {
+    const { service, prisma } = make();
+    await service.update('clerk1', 'h1', { isArchived: true });
+    expect(prisma.habit.update).toHaveBeenCalledWith({ where: { id: 'h1' }, data: { isArchived: true } });
+    expect(prisma.habit.count).not.toHaveBeenCalled();
+  });
+
+  it('restoring puts the habit at the bottom of the board', async () => {
+    const { service, prisma } = make();
+    await service.update('clerk1', 'h1', { isArchived: false });
+    expect(prisma.habit.count).toHaveBeenCalledWith({ where: { userId: 'u1', isArchived: false } });
+    expect(prisma.habit.update).toHaveBeenCalledWith({ where: { id: 'h1' }, data: { isArchived: false, order: 4 } });
+  });
+});
+
 describe('HabitsService.reorder', () => {
   function make(ownedIds: string[]) {
     const update = jest.fn((args: unknown) => args);

@@ -499,7 +499,8 @@ model NetWorthSnapshot {
 model RecurringTransaction {
   id          String             @id @default(uuid())
   name        String
-  amount      Float
+  amount      Float              // fixed bills: the amount; variable bills: the current estimate (last paid)
+  variableAmount Boolean         @default(false) // amount changes each time (Wi-Fi, electricity…)
   type        TransactionType
   frequency   RecurringFrequency
   dayOfMonth  Int?               // for MONTHLY: 1–28

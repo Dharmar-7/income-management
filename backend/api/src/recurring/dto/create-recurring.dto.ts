@@ -1,6 +1,6 @@
 import {
   IsString, IsNumber, IsEnum, IsOptional,
-  IsDateString, IsInt, Min, Max,
+  IsDateString, IsInt, Min, Max, IsBoolean,
 } from 'class-validator';
 
 export class CreateRecurringDto {
@@ -10,6 +10,12 @@ export class CreateRecurringDto {
   @IsNumber()
   @Min(0.01)
   amount: number;
+
+  // The amount changes each time (e.g. Wi-Fi, electricity): `amount` is then
+  // the usual figure, and each payment asks for the real one.
+  @IsOptional()
+  @IsBoolean()
+  variableAmount?: boolean;
 
   @IsEnum(['DEBIT', 'CREDIT'])
   type: 'DEBIT' | 'CREDIT';

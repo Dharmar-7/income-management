@@ -27,6 +27,14 @@ export class HabitsController {
     return this.service.getBoard(userId, iso, valid(anchor) ?? iso);
   }
 
+  // GET /habits/archived?today=YYYY-MM-DD — archived habits with their history
+  // totals. Declared before ':id' routes.
+  @Get('archived')
+  getArchived(@CurrentUser() userId: string, @Query('today') today?: string) {
+    const iso = today && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : new Date().toISOString().slice(0, 10);
+    return this.service.getArchived(userId, iso);
+  }
+
   @Post()
   create(@CurrentUser() userId: string, @Body() dto: CreateHabitDto) {
     return this.service.create(userId, dto);
@@ -38,7 +46,7 @@ export class HabitsController {
     return this.service.seedDefaults(userId);
   }
 
-  // PATCH /habits/reorder � save a new row order. Declared before ':id' so
+  // PATCH /habits/reorder — save a new row order. Declared before ':id' so
   // "reorder" isn't read as a habit id.
   @Patch('reorder')
   reorder(@CurrentUser() userId: string, @Body() dto: ReorderHabitsDto) {

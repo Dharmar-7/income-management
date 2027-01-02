@@ -39,14 +39,15 @@ export class RecurringController {
     return this.service.getMatches(clerkId, id);
   }
 
-  // Pass { transactionId } to link an existing bank tx; omit to auto-link/create.
+  // Pass { transactionId } to link an existing bank tx; omit to record a new one.
+  // { amount } sets this payment's amount (for bills whose amount varies).
   @Post(':id/pay')
   markPaid(
     @CurrentUser() clerkId: string,
     @Param('id') id: string,
     @Body() body: MarkPaidDto,
   ) {
-    return this.service.markPaid(clerkId, id, { transactionId: body.transactionId });
+    return this.service.markPaid(clerkId, id, { transactionId: body.transactionId, amount: body.amount });
   }
 
   @Delete(':id')

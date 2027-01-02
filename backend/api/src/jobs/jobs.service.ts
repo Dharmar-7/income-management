@@ -4,7 +4,7 @@ import {
   Job,
   normalizeAdzuna, normalizeRemotive, normalizeRemoteOK, normalizeArbeitnow,
   normalizeJooble, normalizeCareerjet, normalizeMuse,
-  dedupe, sortByDateDesc, inferLevel, matchesKeyword, matchesCompany, matchesType,
+  dedupe, interleave, inferLevel, matchesKeyword, matchesCompany, matchesType,
 } from './jobs.util';
 import { COUNTRY_NAME, CAREERJET_LOCALE } from './countries';
 
@@ -67,13 +67,11 @@ export class JobsService {
 
   // Stateless: this endpoint never touches Prisma/Neon — it's a pure fan-out to
   // the job APIs, merged and returned. So it can't wake the database or need a cron.
-  async search(dto: SearchJobsDto): Promise<{ jobs: Job[]; count: number; sources: string[] }> {
+  async search(dto: SearchJobsDto): Promise<{
+    jobs: Job[]; count: number; sources: string[]; countries: Record<string, number>;
+  }> {
     const remoteOnly = dto.remote === true;
     const page = dto.page && dto.page > 1 ? dto.page : 1;
-
-    // The remote boards aren't paginated, so only fetch them on the first page;
-    // "load more" (page>1) pulls the next page of the country providers instead.
-    const withBoards = page === 1;
 
     // When filtering by company, fold the name into the keyword so providers
     // surface that employer's postings upstream (none has a free company param);
@@ -86,51 +84,67 @@ export class JobsService {
     // 'all' → the curated major markets. Otherwise a comma-separated list from the
     // picker, deduped and capped so the fan-out can't blow the free-tier quotas.
     const raw = (dto.country || 'in').toLowerCase();
+    const picked = !remoteOnly && raw !== 'all';
     let countries: string[];
     if (remoteOnly) countries = [];
     else if (raw === 'all') countries = ALL_COUNTRIES;
     else countries = [...new Set(raw.split(',').map(s => s.trim()).filter(Boolean))].slice(0, MAX_COUNTRIES);
 
-    // The worldwide remote boards run once per search (page 1), independent of country.
+    // The worldwide remote boards aren't country-specific, so they run for Remote
+    // and All only — when you pick countries (e.g. Japan) you get jobs in those
+    // countries, not a flood of worldwide remote posts. Boards aren't paginated,
+    // so they're page 1 only; "load more" pulls more from the country providers.
+    const withBoards = page === 1 && !picked;
+    const firstPage = page === 1;
+
     const [remotive, remoteok, arbeitnow] = await Promise.all([
       withBoards ? this.fetchRemotive(dto) : Promise.resolve<Job[]>([]),
       withBoards ? this.fetchRemoteOK() : Promise.resolve<Job[]>([]),
       withBoards ? this.fetchArbeitnow() : Promise.resolve<Job[]>([]),
     ]);
 
+    // Shared post-filters. Providers that aren't keyword/salary filtered upstream
+    // (boards, The Muse) get that here too; unknown salaries pass a salaryMin
+    // filter rather than being dropped, since most of these don't publish pay.
+    const localMatch = (jobs: Job[]) => {
+      let out = jobs.filter(j => matchesKeyword(j, dto.what));
+      if (dto.salaryMin) out = out.filter(j => j.salaryMin == null || j.salaryMin >= dto.salaryMin!);
+      return out;
+    };
+    const finish = (jobs: Job[]) => {
+      let out = jobs;
+      if (remoteOnly) out = out.filter(j => j.remote);
+      if (dto.level) out = out.filter(j => inferLevel(j.title) === dto.level);
+      if (dto.company) out = out.filter(j => matchesCompany(j, dto.company));
+      if (dto.type) out = out.filter(j => matchesType(j, dto.type));
+      return dedupe(out);
+    };
+
     // Per selected country: Adzuna (all pages) + Jooble/Careerjet/The Muse (page 1
-    // only). Each provider no-ops when its key/affiliate id is unset, so this is
-    // safe to always call. Jooble & Careerjet are keyword-filtered upstream (like
-    // Adzuna); The Muse has no keyword param, so it joins the locally-filtered bucket.
+    // only). Each provider no-ops when its key is unset (Adzuna also just returns
+    // nothing for countries it doesn't cover, like Japan), so this is always safe.
     const perCountry = await Promise.all(countries.map(async cc => {
       const [adz, joo, car, mus] = await Promise.all([
         this.fetchAdzuna(countryDto, cc, page),
-        withBoards ? this.fetchJooble(countryDto, cc) : Promise.resolve<Job[]>([]),
-        withBoards ? this.fetchCareerjet(countryDto, cc, page) : Promise.resolve<Job[]>([]),
-        withBoards ? this.fetchMuse(cc) : Promise.resolve<Job[]>([]),
+        firstPage ? this.fetchJooble(countryDto, cc) : Promise.resolve<Job[]>([]),
+        firstPage ? this.fetchCareerjet(countryDto, cc, page) : Promise.resolve<Job[]>([]),
+        firstPage ? this.fetchMuse(cc) : Promise.resolve<Job[]>([]),
       ]);
-      return { prefiltered: [...adz, ...joo, ...car], muse: mus };
+      return { cc, jobs: finish([...adz, ...joo, ...car, ...localMatch(mus)]) };
     }));
-    const countryPrefiltered = perCountry.flatMap(p => p.prefiltered);
-    const museJobs = perCountry.flatMap(p => p.muse);
+    const boards = finish(localMatch([...remotive, ...remoteok, ...arbeitnow]));
 
-    // Boards + The Muse aren't keyword/salary filtered upstream, so filter here.
-    // Unknown salaries pass a salaryMin filter rather than being dropped, since
-    // most of these don't publish pay.
-    let boards = [...remotive, ...remoteok, ...arbeitnow, ...museJobs].filter(j => matchesKeyword(j, dto.what));
-    if (dto.salaryMin) boards = boards.filter(j => j.salaryMin == null || j.salaryMin >= dto.salaryMin!);
+    // One bucket per country (+ the boards), merged fairly so every country gets
+    // its share of the cap, then de-duped across buckets.
+    const all = dedupe(interleave([...perCountry.map(p => p.jobs), boards]));
 
-    let all = [...countryPrefiltered, ...boards];
-    if (remoteOnly) all = all.filter(j => j.remote);
-    if (dto.level) all = all.filter(j => inferLevel(j.title) === dto.level);
-    if (dto.company) all = all.filter(j => matchesCompany(j, dto.company));
-    if (dto.type) all = all.filter(j => matchesType(j, dto.type));
-
-    all = sortByDateDesc(dedupe(all));
-
-    const sources = [...new Set(all.map(j => j.source))];
     const jobs = all.slice(0, 60);
-    return { jobs, count: jobs.length, sources };
+    const sources = [...new Set(jobs.map(j => j.source))];
+    // How many jobs each picked country returned — lets the app say "nothing in
+    // Japan right now" instead of silently showing none.
+    const countryCounts: Record<string, number> = {};
+    for (const p of perCountry) countryCounts[p.cc] = p.jobs.length;
+    return { jobs, count: jobs.length, sources, countries: countryCounts };
   }
 
   private async fetchAdzuna(dto: SearchJobsDto, country: string, page = 1): Promise<Job[]> {

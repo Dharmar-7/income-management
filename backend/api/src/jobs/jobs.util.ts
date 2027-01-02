@@ -102,6 +102,20 @@ export function sortByDateDesc(jobs: Job[]): Job[] {
   return [...jobs].sort((a, b) => ms(b.postedAt) - ms(a.postedAt));
 }
 
+// Fair merge: take the newest of each bucket in turn (round-robin), so one big
+// source — e.g. hundreds of fresh remote-board posts — can't push a smaller
+// country (whose listings may have no parseable date) past the result cap.
+// Each bucket is sorted newest-first before merging.
+export function interleave(buckets: Job[][]): Job[] {
+  const sorted = buckets.map(sortByDateDesc);
+  const out: Job[] = [];
+  const longest = Math.max(0, ...sorted.map(b => b.length));
+  for (let i = 0; i < longest; i++) {
+    for (const b of sorted) if (i < b.length) out.push(b[i]);
+  }
+  return out;
+}
+
 // Adzuna is keyword-filtered upstream; the boards return everything, so we match
 // their results against the query here. Lenient (any ≥2-char term) so we don't
 // drop good hits like "React Engineer" for a "react developer" search.

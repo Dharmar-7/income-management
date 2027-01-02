@@ -72,13 +72,13 @@ export class MoneyAlertsService {
     // Recurring bills (rent, subscriptions, SIPs…) by their next due date.
     const recs = await this.prisma.recurringTransaction.findMany({
       where: { isActive: true, user: { notifyBills: true } },
-      select: { id: true, name: true, amount: true, nextDueDate: true, lastRemindedDue: true, userId: true },
+      select: { id: true, name: true, amount: true, variableAmount: true, nextDueDate: true, lastRemindedDue: true, userId: true },
     });
     for (const r of recs) {
       const delta = dayIndexIST(r.nextDueDate) - today;
       if (delta < 0 || delta > REMIND_WITHIN_DAYS) continue;
       if (r.lastRemindedDue && dayIndexIST(r.lastRemindedDue) === dayIndexIST(r.nextDueDate)) continue;
-      addLine(perUser, r.userId, `${r.name} ${inr(r.amount)} ${whenLabel(delta)}`);
+      addLine(perUser, r.userId, `${r.name} ${r.variableAmount ? 'about ' : ''}${inr(r.amount)} ${whenLabel(delta)}`);
       stampRecurring.push({ id: r.id, due: r.nextDueDate });
     }
 

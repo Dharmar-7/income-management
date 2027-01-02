@@ -139,9 +139,39 @@ export class HabitsService {
     });
   }
 
+  // GET /habits/archived — habits put away with Archive: hidden from the board,
+  // but every check-in is kept (and still counts toward the app-wide streak).
+  // Newest-archived first, with a little history so the list means something.
+  async getArchived(clerkId: string, todayIso: string) {
+    const userId = await this.resolveUserId(clerkId);
+    const habits = await this.prisma.habit.findMany({
+      where: { userId, isArchived: true },
+      orderBy: { updatedAt: 'desc' },
+      include: { checkins: { select: { day: true } } },
+    });
+    return habits.map(h => {
+      const days = new Set(h.checkins.map(c => c.day));
+      return {
+        id: h.id,
+        name: h.name,
+        icon: h.icon,
+        color: h.color,
+        archivedAt: h.updatedAt,
+        totalCheckins: days.size,
+        longestStreak: computeStreaks(days, todayIso).longest,
+      };
+    });
+  }
+
   async update(clerkId: string, habitId: string, dto: UpdateHabitDto) {
     const userId = await this.resolveUserId(clerkId);
     await this.assertOwned(userId, habitId);
+    // Restoring an archived habit puts it back at the bottom of the board
+    // (its old position may now belong to another habit).
+    let restoreOrder: number | undefined;
+    if (dto.isArchived === false && dto.order === undefined) {
+      restoreOrder = await this.prisma.habit.count({ where: { userId, isArchived: false } });
+    }
     return this.prisma.habit.update({
       where: { id: habitId },
       data: {
@@ -151,6 +181,7 @@ export class HabitsService {
         ...(dto.weeklyTarget !== undefined && { weeklyTarget: dto.weeklyTarget }),
         ...(dto.scheduleDays !== undefined && { scheduleDays: dto.scheduleDays }),
         ...(dto.order !== undefined && { order: dto.order }),
+        ...(restoreOrder !== undefined && { order: restoreOrder }),
         ...(dto.isArchived !== undefined && { isArchived: dto.isArchived }),
         ...(dto.note !== undefined && { note: dto.note?.trim() || null }),
       },

@@ -1,7 +1,7 @@
 import {
   formatSalary, inferLevel, dedupe, sortByDateDesc, matchesKeyword, matchesCompany, matchesType,
   normalizeAdzuna, normalizeRemoteOK, normalizeArbeitnow,
-  normalizeJooble, normalizeCareerjet, normalizeMuse, cleanText, Job,
+  normalizeJooble, normalizeCareerjet, normalizeMuse, cleanText, interleave, Job,
 } from './jobs.util';
 
 const mk = (over: Partial<Job>): Job => ({
@@ -38,6 +38,23 @@ describe('jobs.util', () => {
     });
     it('defaults to mid', () => {
       expect(inferLevel('Software Engineer')).toBe('mid');
+    });
+  });
+
+  describe('interleave', () => {
+    it('takes the newest of each bucket in turn, so a small bucket is not crowded out', () => {
+      const big = Array.from({ length: 5 }, (_, i) => mk({ id: `b${i}`, postedAt: `2026-12-2${i}T00:00:00Z` }));
+      const jp = [mk({ id: 'jp1', postedAt: null }), mk({ id: 'jp2', postedAt: '2026-01-01T00:00:00Z' })];
+      const out = interleave([jp, big]).map(j => j.id);
+      // jp's dated job sorts first inside its bucket; undated last.
+      expect(out.slice(0, 4)).toEqual(['jp2', 'b4', 'jp1', 'b3']);
+      expect(out).toHaveLength(7);
+      // With a cap of 2, the small bucket still gets a slot.
+      expect(out.slice(0, 2)).toContain('jp2');
+    });
+    it('handles empty input and empty buckets', () => {
+      expect(interleave([])).toEqual([]);
+      expect(interleave([[], [mk({ id: 'a' })]]).map(j => j.id)).toEqual(['a']);
     });
   });
 

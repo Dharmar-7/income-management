@@ -30,6 +30,7 @@ export class RecurringService {
         userId,
         name: dto.name,
         amount: dto.amount,
+        variableAmount: dto.variableAmount ?? false,
         type: dto.type as any,
         frequency: dto.frequency as any,
         dayOfMonth: dto.dayOfMonth ?? null,
@@ -50,6 +51,7 @@ export class RecurringService {
       data: {
         ...(dto.name !== undefined && { name: dto.name }),
         ...(dto.amount !== undefined && { amount: dto.amount }),
+        ...(dto.variableAmount !== undefined && { variableAmount: dto.variableAmount }),
         ...(dto.categoryId !== undefined && { categoryId: dto.categoryId }),
         ...(dto.note !== undefined && { note: dto.note }),
       },
@@ -63,6 +65,8 @@ export class RecurringService {
     const rec = await this.assertOwner(clerkId, id);
     return findTransactionMatches(this.prisma, userId, {
       amount: rec.amount, type: rec.type, aroundDate: new Date(), windowDays: 7,
+      // A varying bill won't match to the rupee: allow ±50% of the estimate.
+      ...(rec.variableAmount ? { amountTolerance: Math.max(1, rec.amount * 0.5) } : {}),
     });
   }
 
@@ -70,7 +74,11 @@ export class RecurringService {
   // double-counts when the bank also imported it), map it to a real bank
   // transaction: link an explicit/auto-matched one and just label it, else
   // create a mirror (cash / not yet imported). Either way, advance the due date.
-  async markPaid(clerkId: string, id: string, opts?: { transactionId?: string }) {
+  //
+  // Amount paid: a linked bank transaction's own amount, else opts.amount (this
+  // time's figure), else the bill's amount. For a bill whose amount varies, what
+  // was paid becomes the estimate for next time.
+  async markPaid(clerkId: string, id: string, opts?: { transactionId?: string; amount?: number }) {
     const userId = await this.resolveUserId(clerkId);
     const rec = await this.assertOwner(clerkId, id);
 
@@ -83,9 +91,11 @@ export class RecurringService {
     // Resolve which transaction represents this payment. Link only what the
     // user explicitly picked; otherwise record a fresh transaction.
     const txId = opts?.transactionId ?? null;
+    let paidAmount = opts?.amount ?? rec.amount;
     if (txId) {
       const tx = await this.prisma.transaction.findFirst({ where: { id: txId, userId } });
       if (!tx) throw new NotFoundException('Transaction to link not found.');
+      paidAmount = tx.amount;
     }
 
     let linkResult: { transactionId: string; autoCreated: boolean };
@@ -103,7 +113,7 @@ export class RecurringService {
       const created = await this.prisma.transaction.create({
         data: {
           userId,
-          amount: rec.amount,
+          amount: paidAmount,
           merchant: rec.name,
           description: `Recurring payment: ${rec.name}`,
           date: new Date(),
@@ -117,10 +127,13 @@ export class RecurringService {
 
     const updated = await this.prisma.recurringTransaction.update({
       where: { id },
-      data: { nextDueDate },
+      data: {
+        nextDueDate,
+        ...(rec.variableAmount ? { amount: paidAmount } : {}),
+      },
       include: { category: true },
     });
-    return { ...updated, linkResult };
+    return { ...updated, linkResult, paidAmount };
   }
 
   async remove(clerkId: string, id: string) {
