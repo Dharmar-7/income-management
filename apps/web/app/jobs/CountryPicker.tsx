@@ -56,7 +56,7 @@ export default function CountryPicker({ where, onApply, onClose }: {
   function apply() {
     const next = mode === 'remote' ? 'remote'
       : mode === 'all' ? 'all'
-      : (selected.length ? selected.join(',') : 'remote');
+      : (selected.length ? selected.join(',') : 'all');
     onApply(next);
     onClose();
   }
@@ -64,13 +64,13 @@ export default function CountryPicker({ where, onApply, onClose }: {
   const countryMode = mode === 'countries' && selected.length > 0;
 
   return (
-    <Modal title="Location" subtitle="Remote, all major markets, or up to 5 countries." onClose={onClose}>
+    <Modal title="Location" subtitle="All major markets, remote only, or up to 5 countries." onClose={onClose}>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={modeCls(mode === 'remote')} onClick={() => { setMode('remote'); setSelected([]); }}>
-          🌍 Remote
-        </button>
         <button type="button" className={modeCls(mode === 'all')} onClick={() => { setMode('all'); setSelected([]); }}>
           🌐 All major markets
+        </button>
+        <button type="button" className={modeCls(mode === 'remote')} onClick={() => { setMode('remote'); setSelected([]); }}>
+          🌍 Remote
         </button>
         {countryMode && (
           <span className="ml-auto text-xs text-gray-500 dark:text-gray-400" data-testid="country-count">

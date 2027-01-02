@@ -7,7 +7,7 @@
  */
 import '@testing-library/jest-dom';
 import { ReactNode } from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/context/ToastContext';
 import { apiFetch } from '@/lib/api';
@@ -434,5 +434,57 @@ describe('Investment add / edit', () => {
     await waitFor(() => expect(callsTo('POST', '/savings/platforms')).toHaveLength(1));
     expect(bodyOf('POST', '/savings/platforms')).toEqual({ name: 'Zerodha', totalAdded: 1000, transactionId: 't9' });
     await waitFor(() => expect(invalidated()).toContain('["transactions"]'));
+  });
+});
+
+// ─── UX pass: load errors, no browser confirm(), Undo ───────────────────────
+
+describe('Savings load errors and deletes', () => {
+  afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
+
+  it('a failed list shows Try again instead of the empty states, and retry refetches', async () => {
+    let fail = true;
+    const maybe = (v: unknown) => () => { if (fail) throw new Error('down'); return v; };
+    route({
+      '/savings/summary': summary,
+      '/savings/platforms': maybe([groww]),
+      '/savings': maybe([nifty]),
+      '/goals': [],
+    });
+    wrap(<SavingsManager />);
+    expect(await screen.findByText('Couldn’t load your investments')).toBeInTheDocument();
+    expect(screen.getByText('Couldn’t load your platforms')).toBeInTheDocument();
+    expect(screen.queryByText(/No platforms yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No investments yet/)).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(within(screen.getByText('Couldn’t load your investments').closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Nifty SIP')).toBeInTheDocument();
+  });
+
+  it('deletes an investment with Undo and never calls window.confirm', async () => {
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    jest.useFakeTimers();
+    route(baseRoutes({ 'DELETE /savings/s2': {} }));
+    wrap(<SavingsManager />);
+    fireEvent.click(await screen.findByLabelText('Delete Bank FD'));
+    expect(screen.queryByText('Bank FD')).not.toBeInTheDocument();
+    expect(screen.getByText('Deleted “Bank FD”')).toBeInTheDocument();
+    expect(callsTo('DELETE', '/savings/s2')).toHaveLength(0);
+    await act(async () => { jest.advanceTimersByTime(6000); });
+    await waitFor(() => expect(callsTo('DELETE', '/savings/s2')).toHaveLength(1));
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('deleting a platform asks in a dialog (not window.confirm) before deleting', async () => {
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    route(baseRoutes({ 'DELETE /savings/platforms/': {} }));
+    wrap(<SavingsManager />);
+    fireEvent.click(await screen.findByLabelText(`Delete ${groww.name}`));
+    const dialog = screen.getByRole('dialog', { name: /Delete platform/ });
+    expect(callsTo('DELETE', `/savings/platforms/${groww.id}`)).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(callsTo('DELETE', `/savings/platforms/${groww.id}`)).toHaveLength(1));
+    expect(await screen.findByText(`Deleted “${groww.name}”`)).toBeInTheDocument();
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });

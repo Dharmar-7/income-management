@@ -6,7 +6,7 @@ import {
 } from '@/lib/safetyNet';
 import FirstWeekChecklist from '@/components/FirstWeekChecklist';
 import { runwayTone } from '@/components/runwayTone';
-import { cardCls, ghostBtn, inputCls, PageHeader, primaryBtn } from '@/components/ui';
+import { amountInputProps, cardCls, ghostBtn, inputCls, ListSkeleton, LoadError, PageHeader, primaryBtn } from '@/components/ui';
 
 // Web version of the phone's Safety Net screen: runway = emergency fund ÷
 // essential monthly spend. The fund and the essential/optional split are set
@@ -60,15 +60,12 @@ export default function SafetyNetManager() {
         }
       />
 
-      {sn.error && (
-        <div className={`${cardCls} border-rose-300 dark:border-rose-500/50 p-4 mb-6 flex items-center justify-between`}>
-          <p className="text-sm text-gray-900 dark:text-white">Couldn’t load your numbers.</p>
-          <button onClick={() => sn.refetch()} className="text-sm font-bold text-indigo-600 dark:text-indigo-300">Retry</button>
-        </div>
-      )}
+      {sn.error && <LoadError what="your numbers" onRetry={() => sn.refetch()} className="mb-6 max-w-xl" />}
 
-      {sn.loading && <p className="text-gray-400 text-sm mb-4">Loading…</p>}
+      {sn.loading && <div className="mb-6 max-w-xl"><ListSkeleton rows={3} label="Loading your numbers" /></div>}
 
+      {/* Without its numbers the runway would read as zero, so it waits for a successful load. */}
+      {!sn.loading && !(sn.error && !sn.hasData) && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* ── Left: runway, fund, fixed commitments ── */}
         <div className="space-y-6">
@@ -98,7 +95,7 @@ export default function SafetyNetManager() {
                   className={`${inputCls} text-lg font-bold`}
                   value={draft}
                   onChange={e => setDraft(e.target.value)}
-                  inputMode="decimal"
+                  {...amountInputProps}
                   placeholder="What could you actually live on?"
                   aria-label="Emergency fund"
                   autoFocus
@@ -247,6 +244,7 @@ export default function SafetyNetManager() {
           )}
         </div>
       </div>
+      )}
 
       {/* First-week action plan — what to actually do, in order */}
       <div className="mt-6">

@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import AppNav from '@/components/AppNav';
 import NotesManager from './NotesManager';
 
+export const metadata = { title: 'Notes' };
+
 export default async function NotesPage() {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');

@@ -35,6 +35,12 @@ const clerkProxyUrl = (process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? '').star
   ? (process.env.NEXT_PUBLIC_CLERK_PROXY_URL ?? 'https://velora-personal-assistant.vercel.app/__clerk')
   : undefined;
 
+// Runs before first paint so dark-mode users don't see a white flash while
+// React loads. Same rule as ThemeContext: a saved 'dark'/'light' wins,
+// otherwise follow the OS. The key must match THEME_KEY in ThemeContext (a
+// 'use client' module, so its exports can't be imported into this server file).
+const themeScript = `(function(){try{var t=localStorage.getItem('velora-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -45,7 +51,11 @@ export default function RootLayout({
       <html
         lang="en"
         className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} h-full antialiased`}
+        suppressHydrationWarning
       >
+        <head>
+          <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        </head>
         <body className="min-h-full flex flex-col">
           <Providers>{children}</Providers>
         </body>

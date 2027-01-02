@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
-import { summarizeWhere } from '@income/core/countries';
+import { DEFAULT_WHERE, emptyCountries, migrateSavedWhere, summarizeWhere } from '@income/core/countries';
 import { apiFetch } from '@/lib/api';
 import { useLocalPref } from '@/lib/localPref';
 import { useToast } from '@/context/ToastContext';
@@ -114,8 +114,9 @@ export function buildJobsQuery(p: SearchParams, page = 1): string {
 
 // Remembered filters (same key and shape as the phone). Role and company are
 // per-hunt, so they're not remembered.
-interface Filters { where: string; level: LevelKey; type: TypeKey; salary: string; postedWithin: PostedKey; sort: SortKey }
-const DEFAULT_FILTERS: Filters = { where: 'remote', level: 'any', type: 'any', salary: '', postedWithin: 'any', sort: 'newest' };
+// `v: 2` marks filters saved since All became the default (see migrateSavedWhere).
+interface Filters { v?: 2; where: string; level: LevelKey; type: TypeKey; salary: string; postedWithin: PostedKey; sort: SortKey }
+const DEFAULT_FILTERS: Filters = { v: 2, where: DEFAULT_WHERE, level: 'any', type: 'any', salary: '', postedWithin: 'any', sort: 'newest' };
 
 const oneOf = <T extends string>(list: readonly { value: T }[], v: unknown, fallback: T): T =>
   list.find(x => x.value === v)?.value ?? fallback;
@@ -123,7 +124,8 @@ const oneOf = <T extends string>(list: readonly { value: T }[], v: unknown, fall
 function parseFilters(raw: string): Filters {
   const f = JSON.parse(raw) as Partial<Record<keyof Filters, unknown>>;
   return {
-    where: typeof f.where === 'string' && f.where ? f.where : DEFAULT_FILTERS.where,
+    v: 2,
+    where: migrateSavedWhere(f.where, f.v) ?? DEFAULT_FILTERS.where,
     level: oneOf(LEVELS, f.level, 'any'),
     type: oneOf(TYPES, f.type, 'any'),
     salary: typeof f.salary === 'string' ? f.salary : '',
@@ -161,7 +163,7 @@ export default function JobsView({ initialQuery }: { initialQuery?: string }) {
   const submitted = run?.params ?? null;
   const roleSuggestions = useMemo(() => suggestRoles(role), [role]);
   const activeFilterCount =
-    (where !== 'remote' ? 1 : 0) + (level !== 'any' ? 1 : 0) + (type !== 'any' ? 1 : 0) +
+    (where !== DEFAULT_WHERE ? 1 : 0) + (level !== 'any' ? 1 : 0) + (type !== 'any' ? 1 : 0) +
     (postedWithin !== 'any' ? 1 : 0) + (salary.trim() ? 1 : 0);
 
   function makeRun(params: SearchParams): Run {
@@ -199,6 +201,12 @@ export default function JobsView({ initialQuery }: { initialQuery?: string }) {
       return lastPage.jobs.length > 0 ? allPages.length + 1 : undefined;
     },
   });
+
+  // Picked countries the first page found nothing for (e.g. Japan).
+  const noJobsIn = useMemo(
+    () => (submitted ? emptyCountries(query.data?.pages[0]?.countries, submitted.where) : []),
+    [query.data, submitted],
+  );
 
   // All loaded pages, flattened and de-duped by id.
   const rawJobs = useMemo(() => {
@@ -277,7 +285,7 @@ export default function JobsView({ initialQuery }: { initialQuery?: string }) {
   }
 
   function resetFilters() {
-    filtersPref.update(f => ({ ...f, where: 'remote', level: 'any', type: 'any', salary: '', postedWithin: 'any' }));
+    filtersPref.update(f => ({ ...f, where: DEFAULT_WHERE, level: 'any', type: 'any', salary: '', postedWithin: 'any' }));
   }
 
   function toggleSaveSearch() {
@@ -550,6 +558,11 @@ export default function JobsView({ initialQuery }: { initialQuery?: string }) {
               {visibleJobs.length} jobs
               {tracked ? (newCount > 0 ? ` · ${newCount} new since last visit` : ' · no new since last visit') : ''}
             </p>
+            {noJobsIn.length > 0 && (
+              <p className="basis-full text-xs text-amber-700 dark:text-amber-300" data-testid="empty-countries">
+                No jobs came back for {noJobsIn.join(', ')} right now. Try a broader role, or check again later.
+              </p>
+            )}
             <button
               type="button"
               onClick={toggleSaveSearch}

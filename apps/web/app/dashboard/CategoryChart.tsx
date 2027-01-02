@@ -1,14 +1,16 @@
 'use client';
 
-import {
-  PieChart,
-  Pie,
-  Cell,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useDashboard } from '@/lib/useDashboard';
-import ChartTooltip from '@/components/ChartTooltip';
+import { CardError } from './cardError';
+
+// recharts is heavy: load it after the page, with a placeholder meanwhile.
+const CategoryPie = dynamic(() => import('./charts/CategoryPie'), {
+  ssr: false,
+  loading: () => <div className="h-[200px] bg-gray-100 dark:bg-gray-700 animate-pulse rounded-full mx-auto w-[180px]" />,
+});
 
 // 20 vibrant, high-saturation colours — ordered to maximise contrast between neighbours.
 const COLORS = [
@@ -34,12 +36,19 @@ const COLORS = [
   '#64748b', // slate
 ];
 
+// A category's spending this month in the Transactions list.
+function categoryHref(id?: string) {
+  return id ? `/transactions?type=DEBIT&categoryId=${encodeURIComponent(id)}&period=month` : undefined;
+}
+
 export default function CategoryChart() {
-  const { data, isLoading } = useDashboard();
+  const { data, isLoading, error, refetch } = useDashboard();
+  const router = useRouter();
 
   const chartData = (data?.categories ?? []).map(d => ({
     name: `${d.category.icon} ${d.category.name}`,
     value: d.total,
+    href: categoryHref((d.category as { id?: string }).id),
   }));
 
   const total = chartData.reduce((sum, d) => sum + d.value, 0);
@@ -50,48 +59,52 @@ export default function CategoryChart() {
 
       {isLoading ? (
         <div className="h-60 bg-gray-100 dark:bg-gray-700 animate-pulse rounded-xl" />
+      ) : error ? (
+        <CardError what="spending by category" onRetry={() => refetch()} className="h-48" />
       ) : chartData.length === 0 ? (
         <div className="h-48 flex items-center justify-center text-sm text-gray-400 dark:text-gray-500">
           No spending data yet. Import transactions to see breakdown.
         </div>
       ) : (
         <div>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart>
-              <Pie
-                data={chartData}
-                cx="50%"
-                cy="50%"
-                innerRadius={50}
-                outerRadius={90}
-                paddingAngle={2}
-                dataKey="value"
-                stroke="none"
-              >
-                {chartData.map((_, i) => (
-                  <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip content={<ChartTooltip />} />
-            </PieChart>
-          </ResponsiveContainer>
+          <CategoryPie
+            data={chartData.map(({ name, value }) => ({ name, value }))}
+            colors={COLORS}
+            onSlice={i => { const h = chartData[i]?.href; if (h) router.push(h); }}
+          />
 
-          {/* Custom legend with percentage */}
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-3">
+          {/* Custom legend with percentage — each row opens that category's transactions */}
+          <ul className="grid grid-cols-2 gap-x-4 gap-y-1 mt-3">
             {chartData.map((d, i) => {
               const pct = total > 0 ? ((d.value / total) * 100).toFixed(0) : 0;
-              return (
-                <div key={i} className="flex items-center gap-2 text-sm">
+              const inner = (
+                <>
                   <span
+                    aria-hidden
                     className="w-3 h-3 rounded-full flex-shrink-0"
                     style={{ backgroundColor: COLORS[i % COLORS.length] }}
                   />
                   <span className="text-gray-600 dark:text-gray-300 truncate flex-1">{d.name}</span>
                   <span className="text-gray-400 dark:text-gray-500 text-xs font-medium">{pct}%</span>
-                </div>
+                </>
+              );
+              return (
+                <li key={i}>
+                  {d.href ? (
+                    <Link
+                      href={d.href}
+                      aria-label={`${d.name}: ${pct}% of spending — see transactions`}
+                      className="flex items-center gap-2 text-sm rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-gray-50 dark:hover:bg-white/5"
+                    >
+                      {inner}
+                    </Link>
+                  ) : (
+                    <div className="flex items-center gap-2 text-sm px-1.5 py-1 -mx-1.5">{inner}</div>
+                  )}
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
       )}
     </div>

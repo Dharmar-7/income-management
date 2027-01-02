@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import BudgetManager from './BudgetManager';
 import AppNav from '@/components/AppNav';
 
+export const metadata = { title: 'Budgets' };
+
 export default async function BudgetsPage() {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');

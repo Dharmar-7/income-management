@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import AppNav from '@/components/AppNav';
 import ImportView from './ImportView';
 
+export const metadata = { title: 'Import statement' };
+
 export default async function ImportPage() {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');

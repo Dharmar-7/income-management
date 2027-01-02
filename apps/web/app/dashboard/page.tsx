@@ -16,6 +16,8 @@ import HabitsTodayCard from '@/components/HabitsTodayCard';
 import OccasionsStrip from '@/components/OccasionsStrip';
 import EmergencyModePanel from '@/components/EmergencyModePanel';
 
+export const metadata = { title: 'Dashboard' };
+
 export default async function DashboardPage() {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');

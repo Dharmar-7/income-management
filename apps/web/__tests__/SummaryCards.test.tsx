@@ -6,7 +6,7 @@
  * no real network calls, no Clerk session required.
  */
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { useQuery } from '@tanstack/react-query';
 import SummaryCards from '@/app/dashboard/SummaryCards';
 
@@ -52,12 +52,14 @@ function mockData(summary: {
 }
 
 // Tells useQuery to simulate a fetch error
+const mockRefetch = jest.fn();
 function mockError() {
   mockUseQuery.mockReturnValue({
     isLoading: false,
     data: undefined,
     error: new Error('Network error'),
-  } as ReturnType<typeof useQuery>);
+    refetch: mockRefetch,
+  } as unknown as ReturnType<typeof useQuery>);
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -86,12 +88,13 @@ describe('SummaryCards', () => {
   });
 
   describe('error state', () => {
-    it('renders the error fallback message', () => {
+    it('says it couldn’t load (not "import some transactions") and offers Try again', () => {
       mockError();
       render(<SummaryCards />);
-      expect(
-        screen.getByText(/Could not load summary/i),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(/Couldn’t load this month’s summary/);
+      expect(screen.queryByText(/imported some transactions/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(mockRefetch).toHaveBeenCalled();
     });
   });
 
@@ -129,6 +132,13 @@ describe('SummaryCards', () => {
       // The card container (not the text) carries the gradient class
       const card = screen.getByText('Net Savings').closest('div[class*="from-violet"]');
       expect(card).toBeInTheDocument();
+    });
+
+    it('income and expenses link to this month’s transactions', () => {
+      render(<SummaryCards />);
+      expect(screen.getByText('Total Income').closest('a')).toHaveAttribute('href', '/transactions?type=CREDIT&period=month');
+      expect(screen.getByText('Total Expenses').closest('a')).toHaveAttribute('href', '/transactions?type=DEBIT&period=month');
+      expect(screen.getByText('Net Savings').closest('a')).toBeNull();
     });
 
     it('shows the Net Savings card with orange gradient when spending exceeds income', () => {

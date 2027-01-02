@@ -4,9 +4,8 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
-import CustomSelect from '@/components/CustomSelect';
 import { useToast } from '@/context/ToastContext';
-import { ConfirmDialog, type ConfirmData } from '@/components/ui';
+import { Chips, ConfirmDialog, Field, LoadError, amountInputProps, formatINR, inputCls, type ConfirmData } from '@/components/ui';
 import EditBudgetModal from './EditBudgetModal';
 
 interface Category {
@@ -32,13 +31,6 @@ interface BudgetsResponse {
   year: number;
 }
 
-function formatINR(n: number) {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(n);
-}
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -62,7 +54,7 @@ export default function BudgetManager() {
   const [formAmount, setFormAmount] = useState('');
 
   // Fetch budgets with progress for the selected month
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['budgets', month, year],
     queryFn: async () => {
       const token = await getToken();
@@ -124,6 +116,13 @@ export default function BudgetManager() {
     });
   }
 
+  // Move the month one step, rolling over the year.
+  function stepMonth(delta: number) {
+    const d = new Date(year, month - 1 + delta, 1);
+    setMonth(d.getMonth() + 1);
+    setYear(d.getFullYear());
+  }
+
   function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     if (!formCategoryId || !formAmount) return;
@@ -144,21 +143,38 @@ export default function BudgetManager() {
   return (
     <div className="space-y-4">
       {/* Month picker */}
-      <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 flex items-center gap-3">
-        <CustomSelect
-          value={String(month)}
-          onChange={v => setMonth(Number(v))}
-          placeholder="Month"
-          options={MONTHS.map((name, i) => ({ value: String(i + 1), label: name, icon: '📅' }))}
-        />
-        <CustomSelect
-          value={String(year)}
-          onChange={v => setYear(Number(v))}
-          placeholder="Year"
-          options={[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map(y => ({
-            value: String(y), label: String(y),
-          }))}
-        />
+      <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 flex flex-wrap items-center gap-3">
+        {/* ‹ December 2026 › — keyboard-friendly month stepper */}
+        <div className="flex items-center gap-1" role="group" aria-label="Month">
+          <button
+            type="button"
+            onClick={() => stepMonth(-1)}
+            aria-label="Previous month"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+          >
+            ‹
+          </button>
+          <p className="min-w-[9.5rem] text-center text-sm font-semibold text-gray-900 dark:text-white" aria-live="polite" data-testid="budget-month">
+            📅 {MONTHS[month - 1]} {year}
+          </p>
+          <button
+            type="button"
+            onClick={() => stepMonth(1)}
+            aria-label="Next month"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+          >
+            ›
+          </button>
+          {(month !== now.getMonth() + 1 || year !== now.getFullYear()) && (
+            <button
+              type="button"
+              onClick={() => { setMonth(now.getMonth() + 1); setYear(now.getFullYear()); }}
+              className="ml-1 rounded-full border border-gray-200 dark:border-gray-600 px-3 py-1 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              This month
+            </button>
+          )}
+        </div>
         <span className="text-sm text-gray-400 dark:text-gray-500 ml-auto text-right">
           {data?.data.length ?? 0} budget{data?.data.length !== 1 ? 's' : ''} set
           {!!data?.data.length && (
@@ -181,6 +197,8 @@ export default function BudgetManager() {
               </div>
             ))}
           </div>
+        ) : isError ? (
+          <LoadError what="your budgets" onRetry={() => refetch()} className="border-0 shadow-none" />
         ) : data?.data.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-gray-400 dark:text-gray-500">
             No budgets set for {MONTHS[month - 1]} {year}. Add one below.
@@ -200,6 +218,7 @@ export default function BudgetManager() {
                 <div key={budget.id} className="relative px-6 py-5 hover:bg-gray-50/60 dark:hover:bg-white/5">
                   {/* Remove sits on top of the card; clicking anywhere else edits it */}
                   <button
+                    type="button"
                     onClick={() => confirmRemove(budget)}
                     aria-label={`Remove ${budget.category.name} budget`}
                     className="absolute right-6 top-5 z-10 text-xs text-gray-300 dark:text-gray-600 hover:text-red-500 transition-colors cursor-pointer"
@@ -213,7 +232,7 @@ export default function BudgetManager() {
                     className="block w-full text-left cursor-pointer"
                   >
                   <div className="flex items-center gap-3 mb-3 pr-14">
-                    <span className="text-lg">{budget.category.icon}</span>
+                    <span className="text-lg" aria-hidden>{budget.category.icon}</span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-gray-900 dark:text-white text-sm">
@@ -230,7 +249,7 @@ export default function BudgetManager() {
                   <div className="h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${barColor}`}
-                      style={{ width: `${budget.percentUsed}%` }}
+                      style={{ width: `${Math.min(budget.percentUsed, 100)}%` }}
                     />
                   </div>
 
@@ -253,6 +272,7 @@ export default function BudgetManager() {
       {/* Add budget */}
       {!showForm ? (
         <button
+          type="button"
           onClick={() => setShowForm(true)}
           disabled={availableCategories.length === 0}
           className="w-full rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-700 py-4 text-sm text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600 hover:text-gray-600 dark:hover:text-gray-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
@@ -266,31 +286,31 @@ export default function BudgetManager() {
         >
           <h3 className="font-semibold text-gray-800 dark:text-gray-100 text-sm">New Budget</h3>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-gray-400 dark:text-gray-500 mb-1">Category</label>
-              <CustomSelect
-                value={formCategoryId}
-                onChange={v => setFormCategoryId(v)}
-                placeholder="Select category..."
-                options={availableCategories.map(c => ({ value: c.id, label: c.name, icon: c.icon }))}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-gray-400 dark:text-gray-500 mb-1">Monthly limit (₹)</label>
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={formAmount}
-                onChange={e => setFormAmount(e.target.value)}
-                placeholder="e.g. 5000"
-                required
-                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-gray-400"
-              />
-            </div>
+          <div role="group" aria-labelledby="new-budget-cat">
+            <p id="new-budget-cat" className="block text-xs text-gray-400 dark:text-gray-500 mb-1.5">Category</p>
+            <Chips
+              value={formCategoryId}
+              onChange={v => setFormCategoryId(v)}
+              options={availableCategories.map(c => ({ value: c.id, label: `${c.icon} ${c.name}` }))}
+            />
           </div>
+
+          <Field label="Monthly limit (₹)" className="max-w-xs">
+            <input
+              {...amountInputProps}
+              type="number"
+              min="1"
+              step="1"
+              value={formAmount}
+              onChange={e => setFormAmount(e.target.value)}
+              placeholder="e.g. 5000"
+              required
+              className={inputCls}
+            />
+          </Field>
+          {!formCategoryId && formAmount && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">Pick a category above.</p>
+          )}
 
           <div className="flex gap-2 justify-end">
             <button

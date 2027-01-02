@@ -51,6 +51,10 @@ function apply(t: Theme) {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>('system');
   const [system, setSystem] = useState<Theme>('light');
+  // Don't touch <html> until the saved choice has been read: the inline script
+  // in layout.tsx already applied it before paint, and applying the 'light'
+  // placeholder first would flash.
+  const [ready, setReady] = useState(false);
 
   // Read the saved choice and the OS setting once mounted (localStorage and
   // matchMedia don't exist during the server render).
@@ -58,6 +62,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setModeState(readMode());
     setSystem(systemTheme());
+    setReady(true);
   }, []);
 
   // Follow the OS live (it only matters while mode is 'system').
@@ -71,7 +76,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const theme: Theme = mode === 'system' ? system : mode;
 
-  useEffect(() => { apply(theme); }, [theme]);
+  useEffect(() => { if (ready) apply(theme); }, [theme, ready]);
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);

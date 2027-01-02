@@ -24,7 +24,7 @@ export interface Job {
   url: string;
   postedAt: string | null;
 }
-export interface JobsResponse { jobs: Job[]; count: number; sources: string[] }
+export interface JobsResponse { jobs: Job[]; count: number; sources: string[]; countries?: Record<string, number> }
 
 export interface SavedJob {
   id: string; title: string; company: string; location: string; remote: boolean;

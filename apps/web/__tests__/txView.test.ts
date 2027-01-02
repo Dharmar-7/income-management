@@ -1,5 +1,5 @@
 import {
-  activeFilterCount, dayLabel, DEFAULT_FILTERS, filterParams, groupByDay, periodRange, signedAmount, summarize,
+  activeFilterCount, customLabel, customRange, dayLabel, DEFAULT_FILTERS, filterParams, groupByDay, periodLabel, periodRange, signedAmount, summarize,
 } from '@income/core/txView';
 import {
   extensionForMime, fileIcon, fileKindLabel, isPreviewableImage, isSafeToOpenInBrowser, resolveMimeType,
@@ -26,6 +26,35 @@ describe('periodRange', () => {
     expect(periodRange('this-month', new Date(2028, 1, 10))!.to.getDate()).toBe(29);
   });
   it('all time has no range', () => expect(periodRange('all', NOW)).toBeNull());
+});
+
+describe('picked dates (📅 Pick date)', () => {
+  it('one day is that whole local day', () => {
+    expect(customRange('2026-12-05')).toEqual({ from: new Date(2026, 11, 5), to: new Date(2026, 11, 5, 23, 59, 59, 999) });
+    expect(customRange('', '2026-12-05')).toEqual(customRange('2026-12-05'));
+  });
+  it('a range covers both end days, and reversed days are swapped', () => {
+    const r = customRange('2026-12-28', '2027-01-03')!;
+    expect(r.from).toEqual(new Date(2026, 11, 28));
+    expect(r.to).toEqual(new Date(2027, 0, 3, 23, 59, 59, 999));
+    expect(customRange('2027-01-03', '2026-12-28')).toEqual(r);
+  });
+  it('nothing or nonsense gives no range', () => {
+    expect(customRange('', '')).toBeNull();
+    expect(customRange('2027-02-31')).toBeNull();
+    expect(customRange('5/12/2026')).toBeNull();
+  });
+  it('labels and query params', () => {
+    expect(customLabel('2027-01-05')).toMatch(/📅 5 Jan,? 2027/);
+    expect(customLabel('2027-01-01', '2027-01-05')).toMatch(/📅 1 Jan – 5 Jan,? 2027/);
+    expect(customLabel('2026-12-28', '2027-01-03')).toMatch(/📅 28 Dec,? 2026 – 3 Jan,? 2027/);
+    expect(customLabel()).toBe('📅 Pick date');
+    expect(periodLabel({ period: 'this-month' })).toBe('This month');
+    const p = filterParams({ ...DEFAULT_FILTERS, period: 'custom', from: '2026-12-05' }, NOW);
+    expect(p.dateFrom).toBe(new Date(2026, 11, 5).toISOString());
+    expect(p.dateTo).toBe(new Date(2026, 11, 5, 23, 59, 59, 999).toISOString());
+    expect(activeFilterCount({ ...DEFAULT_FILTERS, period: 'custom', from: '2026-12-05' })).toBe(1);
+  });
 });
 
 describe('filterParams', () => {

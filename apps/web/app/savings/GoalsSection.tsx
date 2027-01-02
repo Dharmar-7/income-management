@@ -7,7 +7,7 @@ import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import {
   Modal, ConfirmDialog, type ConfirmData, SlowSaveHint,
-  formatINR, inputCls, labelCls, primaryBtn, ghostBtn, cardCls,
+  formatINR, inputCls, labelCls, primaryBtn, ghostBtn, cardCls, amountInputProps, LoadError, todayISO,
 } from '@/components/ui';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -45,10 +45,12 @@ export function GoalModal({ editing, onClose, onSuccess }: {
   const [name, setName] = useState(editing?.name ?? '');
   const [targetAmount, setTargetAmount] = useState(editing ? String(editing.targetAmount) : '');
   const [savedAmount, setSavedAmount] = useState(editing ? String(editing.savedAmount) : '');
-  const [targetDate, setTargetDate] = useState(editing?.targetDate ? editing.targetDate.slice(0, 10) : '');
+  const [targetDate, setTargetDate] = useState(editing?.targetDate ? todayISO(new Date(editing.targetDate)) : '');
   const [note, setNote] = useState(editing?.note ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const snapshot = JSON.stringify([icon, name, targetAmount, savedAmount, targetDate, note]);
+  const [initial] = useState(snapshot);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -94,7 +96,7 @@ export function GoalModal({ editing, onClose, onSuccess }: {
   }
 
   return (
-    <Modal title={isEdit ? 'Edit Goal' : 'New Goal'} onClose={onClose}>
+    <Modal title={isEdit ? 'Edit Goal' : 'New Goal'} onClose={onClose} dirty={!loading && snapshot !== initial}>
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div>
           <span className={labelCls}>Icon</span>
@@ -124,19 +126,19 @@ export function GoalModal({ editing, onClose, onSuccess }: {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="goal-target" className={labelCls}>Target (₹)</label>
-            <input id="goal-target" type="number" min="0" step="0.01" value={targetAmount} onChange={e => setTargetAmount(e.target.value)} placeholder="50000" className={inputCls} />
+            <input id="goal-target" type="number" min="0" step="0.01" {...amountInputProps} value={targetAmount} onChange={e => setTargetAmount(e.target.value)} placeholder="50000" className={inputCls} />
           </div>
           <div>
             <label htmlFor="goal-saved" className={labelCls}>Saved so far (₹)</label>
-            <input id="goal-saved" type="number" min="0" step="0.01" value={savedAmount} onChange={e => setSavedAmount(e.target.value)} placeholder="0" className={inputCls} />
+            <input id="goal-saved" type="number" min="0" step="0.01" {...amountInputProps} value={savedAmount} onChange={e => setSavedAmount(e.target.value)} placeholder="0" className={inputCls} />
           </div>
         </div>
         <div>
-          <label htmlFor="goal-date" className={labelCls}>Target Date <span className="text-gray-300">(optional)</span></label>
+          <label htmlFor="goal-date" className={labelCls}>Target Date <span className="text-gray-300 dark:text-gray-500">(optional)</span></label>
           <input id="goal-date" type="date" value={targetDate} onChange={e => setTargetDate(e.target.value)} className={inputCls} />
         </div>
         <div>
-          <label htmlFor="goal-note" className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+          <label htmlFor="goal-note" className={labelCls}>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></label>
           <input id="goal-note" value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder="e.g. 6 months of expenses" className={inputCls} />
         </div>
         {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
@@ -199,11 +201,12 @@ export function ContributeGoalModal({ goal, onClose, onSuccess }: {
       title={`Add to “${goal.name}”`}
       subtitle={`${formatINR(goal.savedAmount)} of ${formatINR(goal.targetAmount)} saved`}
       onClose={onClose}
+      dirty={!loading && !!amount}
     >
       <form onSubmit={e => { e.preventDefault(); submit(1); }} className="space-y-4" noValidate>
         <div>
           <label htmlFor="goal-amount" className={labelCls}>Amount (₹)</label>
-          <input id="goal-amount" type="number" min="0" step="0.01" autoFocus value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" className={inputCls} />
+          <input id="goal-amount" type="number" min="0" step="0.01" {...amountInputProps} autoFocus value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" className={inputCls} />
         </div>
         {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
         <div className="flex gap-3 pt-1">
@@ -228,7 +231,7 @@ export default function GoalsSection({ autoOpenAdd = false, onChanged }: {
   const [contributing, setContributing] = useState<Goal | null>(null);
   const [confirm, setConfirm] = useState<ConfirmData | null>(null);
 
-  const { data: goals = [], isLoading } = useQuery({
+  const { data: goals = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['goals'],
     queryFn: async () => apiFetch<Goal[]>('/goals', (await getToken())!),
   });
@@ -272,8 +275,10 @@ export default function GoalsSection({ autoOpenAdd = false, onChanged }: {
         </button>
       </div>
 
-      {isLoading ? (
-        <div className="space-y-3">
+      {isError && goals.length === 0 ? (
+        <LoadError what="your goals" onRetry={() => refetch()} />
+      ) : isLoading ? (
+        <div role="status" aria-label="Loading goals" className="space-y-3">
           {[1, 2].map(i => <div key={i} className="h-24 bg-gray-100 dark:bg-gray-700 rounded-2xl animate-pulse" />)}
         </div>
       ) : goals.length === 0 ? (
@@ -333,7 +338,7 @@ export default function GoalsSection({ autoOpenAdd = false, onChanged }: {
                     <button
                       onClick={() => askDelete(g)}
                       aria-label={`Delete ${g.name}`}
-                      className="text-gray-300 dark:text-gray-600 hover:text-rose-400 px-1 text-lg"
+                      className="text-gray-400 dark:text-gray-500 hover:text-rose-400 px-1 text-lg"
                     >
                       🗑️
                     </button>

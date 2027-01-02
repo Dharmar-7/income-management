@@ -2,17 +2,11 @@
 
 import Link from 'next/link';
 import { useDashboard } from '@/lib/useDashboard';
-
-function formatINR(n: number) {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(n);
-}
+import { formatINR } from '@/components/ui';
+import { CardError } from './cardError';
 
 export default function BudgetProgress() {
-  const { data, isLoading } = useDashboard();
+  const { data, isLoading, error, refetch } = useDashboard();
   const budgets = data?.budgets;
 
   return (
@@ -33,6 +27,8 @@ export default function BudgetProgress() {
             </div>
           ))}
         </div>
+      ) : error ? (
+        <CardError what="your budgets" onRetry={() => refetch()} />
       ) : !budgets || budgets.data.length === 0 ? (
         <div className="py-6 text-center">
           <p className="text-sm text-gray-400 dark:text-gray-500 mb-3">No budgets set for this month.</p>
@@ -57,17 +53,33 @@ export default function BudgetProgress() {
             return (
               <div key={budget.id}>
                 <div className="flex items-center justify-between text-sm mb-1.5">
-                  <span className="text-gray-700 dark:text-gray-200">
-                    {budget.category.icon} {budget.category.name}
-                  </span>
+                  {(budget.category as { id?: string }).id ? (
+                    <Link
+                      href={`/transactions?type=DEBIT&categoryId=${encodeURIComponent((budget.category as { id?: string }).id!)}&period=month`}
+                      className="text-gray-700 dark:text-gray-200 hover:underline underline-offset-2"
+                    >
+                      {budget.category.icon} {budget.category.name}
+                    </Link>
+                  ) : (
+                    <span className="text-gray-700 dark:text-gray-200">
+                      {budget.category.icon} {budget.category.name}
+                    </span>
+                  )}
                   <span className={isOver ? 'text-red-500 font-medium' : 'text-gray-400 dark:text-gray-500'}>
                     {formatINR(budget.spent)} / {formatINR(budget.amount)}
                   </span>
                 </div>
-                <div className="h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
+                <div
+                  className="h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden"
+                  role="progressbar"
+                  aria-label={`${budget.category.name} budget used`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(Math.min(budget.percentUsed, 100))}
+                >
                   <div
                     className={`h-full rounded-full ${barColor}`}
-                    style={{ width: `${budget.percentUsed}%` }}
+                    style={{ width: `${Math.min(budget.percentUsed, 100)}%` }}
                   />
                 </div>
               </div>

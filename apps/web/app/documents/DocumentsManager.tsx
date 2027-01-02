@@ -8,8 +8,9 @@ import { useToast } from '@/context/ToastContext';
 import {
   bareMime, defaultDocName, downloadName, fileIcon, fileKindLabel, GENERIC_MIME, isPreviewableImage, isSafeToOpenInBrowser, resolveMimeType,
 } from '@income/core/fileTypes';
+import { useUndoDelete } from '@/lib/useUndoDelete';
 import {
-  cardCls, Chips, ConfirmDialog, type ConfirmData, ghostBtn, inputCls, labelCls, Modal, PageHeader, primaryBtn, SlowSaveHint,
+  cardCls, Chips, Field, ghostBtn, inputCls, labelCls, ListSkeleton, LoadError, Modal, PageHeader, primaryBtn, SlowSaveHint,
 } from '@/components/ui';
 
 // Web version of the mobile Documents vault: upload any file type (max 10 MB),
@@ -50,14 +51,20 @@ export default function DocumentsManager() {
   const toast = useToast();
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<DocMeta | null>(null);
-  const [confirm, setConfirm] = useState<ConfirmData | null>(null);
 
-  const { data, isLoading } = useQuery<DocMeta[]>({
+  const { data, isLoading, isError, refetch } = useQuery<DocMeta[]>({
     queryKey: ['documents'],
     queryFn: async () => apiFetch('/documents', (await getToken())!),
     staleTime: 2 * 60 * 1000,
   });
-  const docs = useMemo(() => data ?? [], [data]);
+  // Delete with Undo: the file is only removed on the server once Undo is gone.
+  const undo = useUndoDelete<DocMeta>({
+    commit: async d => apiFetch(`/documents/${d.id}`, (await getToken())!, { method: 'DELETE' }),
+    label: d => d.name,
+    onDone: () => qc.invalidateQueries({ queryKey: ['documents'] }),
+  });
+  const { hidden } = undo;
+  const docs = useMemo(() => (data ?? []).filter(d => !hidden.has(d.id)), [data, hidden]);
   const groups = useMemo(() => {
     const map = new Map<string, DocMeta[]>();
     for (const d of docs) map.set(d.category, [...(map.get(d.category) ?? []), d]);
@@ -67,19 +74,7 @@ export default function DocumentsManager() {
 
   function remove(d: DocMeta) {
     setViewing(null);
-    setConfirm({
-      title: 'Delete document', icon: '🗑️', confirmLabel: 'Delete', destructive: true,
-      message: `Delete "${d.name}"? This cannot be undone.`,
-      onConfirm: async () => {
-        try {
-          await apiFetch(`/documents/${d.id}`, (await getToken())!, { method: 'DELETE' });
-          qc.invalidateQueries({ queryKey: ['documents'] });
-          toast.show(`Deleted “${d.name}”`, { type: 'success' });
-        } catch {
-          toast.show('Couldn’t delete the document.', { type: 'error' });
-        }
-      },
-    });
+    undo.remove(d);
   }
 
   return (
@@ -96,8 +91,9 @@ export default function DocumentsManager() {
         </div>
       )}
 
-      {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
-      {!isLoading && docs.length === 0 && (
+      {isLoading && <div className="max-w-xl"><ListSkeleton rows={3} label="Loading documents" /></div>}
+      {isError && !data && <LoadError what="your documents" onRetry={() => refetch()} className="max-w-xl" />}
+      {!isLoading && !isError && docs.length === 0 && (
         <div className={`${cardCls} p-8 text-center max-w-xl`}>
           <p className="text-4xl">🗂️</p>
           <h3 className="text-lg font-bold text-gray-900 dark:text-white mt-2">No documents yet</h3>
@@ -123,7 +119,7 @@ export default function DocumentsManager() {
                         {d.note && <span className="block text-xs italic text-gray-400 truncate">{d.note}</span>}
                       </span>
                     </button>
-                    <button onClick={() => remove(d)} className="text-gray-300 hover:text-rose-500" aria-label={`Delete ${d.name}`}>🗑</button>
+                    <button onClick={() => remove(d)} className="text-gray-400 dark:text-gray-500 hover:text-rose-500 p-1" title="Delete (you can Undo)" aria-label={`Delete ${d.name}`}>🗑</button>
                   </div>
                 );
               })}
@@ -139,7 +135,6 @@ export default function DocumentsManager() {
         />
       )}
       {viewing && <Viewer doc={viewing} onClose={() => setViewing(null)} onDelete={() => remove(viewing)} />}
-      {confirm && <ConfirmDialog data={confirm} onClose={() => setConfirm(null)} />}
     </>
   );
 }
@@ -262,13 +257,17 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (name
   }
 
   return (
-    <Modal title="Add document" onClose={onClose} wide>
+    <Modal title="Add document" onClose={onClose} wide dirty={!saving && (!!file || !!name.trim() || category !== 'Other' || !!expiresAt || !!note.trim())}>
       <form onSubmit={submit} className="space-y-4">
         <div
           onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}
           onClick={() => inputRef.current?.click()}
-          className="rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-600 p-6 text-center cursor-pointer hover:border-indigo-300"
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
+          role="button"
+          tabIndex={0}
+          aria-label={file ? `Chosen: ${file.name}. Choose a different file` : 'Choose a file to upload'}
+          className="rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-600 p-6 text-center cursor-pointer hover:border-indigo-300 focus-visible:outline-none focus-visible:border-indigo-400 focus-visible:ring-2 focus-visible:ring-indigo-500/30"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {preview ? <img src={preview} alt="" className="max-h-48 mx-auto rounded-lg" />
@@ -276,23 +275,20 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (name
               : <p className="text-sm text-gray-500">Drop any file here (photo, PDF, Word, Excel…), or <span className="text-indigo-600 font-semibold">browse</span></p>}
           <input ref={inputRef} type="file" className="hidden" onChange={e => choose(e.target.files?.[0])} aria-label="Choose file" />
         </div>
-        <div>
-          <label className={labelCls}>Name</label>
+        <Field label="Name">
           <input className={inputCls} value={name} onChange={e => setName(e.target.value)} maxLength={200} placeholder="e.g. Car insurance 2026" />
-        </div>
-        <div>
-          <label className={labelCls}>Category</label>
+        </Field>
+        <div role="group" aria-label="Category">
+          <span className={labelCls}>Category</span>
           <Chips options={CATEGORIES.map(c => ({ value: c, label: c }))} value={category} onChange={setCategory} />
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className={labelCls}>Expires on <span className="text-gray-300">(optional)</span></label>
+          <Field label={<>Expires on <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
             <input type="date" className={inputCls} value={expiresAt} onChange={e => setExpiresAt(e.target.value)} />
-          </div>
-          <div>
-            <label className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+          </Field>
+          <Field label={<>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
             <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} maxLength={300} />
-          </div>
+          </Field>
         </div>
         {error && <p className="text-xs text-rose-500">{error}</p>}
         <div className="flex gap-3">

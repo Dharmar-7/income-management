@@ -2,11 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '@clerk/nextjs';
+import { useToast } from '@/context/ToastContext';
 
 const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
 export default function ReportSettings() {
   const { getToken } = useAuth();
+  const toast = useToast();
   const [monthStartDay, setMonthStartDay] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -40,8 +42,10 @@ export default function ReportSettings() {
         body: JSON.stringify({ monthStartDay: day }),
       });
       if (!res.ok) throw new Error();
+      toast.show(day === 1 ? 'Reports follow the calendar month' : `Your month now starts on day ${day}`, { type: 'success' });
     } catch {
       setMonthStartDay(prev);
+      toast.show('Couldn’t save your month start day. Please try again.', { type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -49,22 +53,24 @@ export default function ReportSettings() {
 
   return (
     <section className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-6 mt-6">
-      <h2 className="font-semibold text-gray-800 dark:text-gray-100">My month starts on</h2>
+      <h2 id="month-start-label" className="font-semibold text-gray-800 dark:text-gray-100">My month starts on</h2>
       <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 mb-4">
         Paid at month-end? Set the day your salary usually arrives (e.g. 28) and monthly
         reports will follow your pay cycle instead of the calendar month. Day 1 = normal
         calendar month.
       </p>
       {monthStartDay === null ? (
-        <div className="h-24 rounded-xl bg-gray-100 dark:bg-gray-700 animate-pulse" />
+        <div role="status" aria-label="Loading" className="h-24 rounded-xl bg-gray-100 dark:bg-gray-700 animate-pulse" />
       ) : (
         <>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="month-start-label">
             {MONTH_DAYS.map(day => (
               <button
                 key={day}
+                type="button"
                 onClick={() => save(day)}
                 disabled={saving}
+                aria-pressed={day === monthStartDay}
                 className={`w-10 h-9 rounded-lg border text-sm font-semibold transition-colors ${
                   day === monthStartDay
                     ? 'bg-indigo-600 border-indigo-600 text-white'

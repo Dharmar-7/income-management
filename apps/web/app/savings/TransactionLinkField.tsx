@@ -22,7 +22,7 @@ export default function TransactionLinkField({
   const [open, setOpen] = useState(false);
 
   return (
-    <div>
+    <div role="group" aria-label={label}>
       <span className={labelCls}>{label}</span>
       {value ? (
         <div className="flex items-center gap-3 rounded-xl border border-indigo-200 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/10 px-3 py-2">

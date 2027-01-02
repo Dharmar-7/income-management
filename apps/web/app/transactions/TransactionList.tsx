@@ -6,23 +6,29 @@ import { useAuth } from '@clerk/nextjs';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { useLocalPref } from '@/lib/localPref';
 import { formatINR } from '@/components/ui';
+import { usePendingDeletes, rememberListQuery } from './pendingDelete';
 import { bankHex } from '@/app/import/BankChips';
 import { CLEANUP_KEY, attentionCount, type CleanupResponse } from '@income/core/cleanup';
 import { useLooksFine } from '@/app/cleanup/useLooksFine';
 import AddTransactionModal from './AddTransactionModal';
+import TransactionEditForm from './TransactionEditForm';
 import BankManager, { type BankStat } from './BankManager';
 import BankAskDialog from '@/components/BankAskDialog';
 import {
   DEFAULT_FILTERS,
   buildTxQuery,
+  filtersFromParams,
+  filtersToParams,
+  customLabel,
   groupByDay,
   type TxFilters,
   type TxPeriod,
   type TxSort,
   type TxSource,
 } from './txFilters';
-import { summarize } from '@income/core/txView';
+import { summarize, dayKey } from '@income/core/txView';
 
 // Debounce hook — waits `delay` ms after the user stops typing before updating the value.
 // Without this, every keystroke would trigger an API call (wasteful + flickery).
@@ -80,7 +86,7 @@ const SOURCE_CHIPS: [TxSource, string][] = [
   ['', 'All sources'], ['SMS', '📩 SMS'], ['MANUAL', '✍️ Manual'], ['STATEMENT', '📄 Statement'],
 ];
 const PERIOD_CHIPS: [TxPeriod, string][] = [
-  ['all', 'All time'], ['month', 'This month'], ['last-month', 'Last month'], ['3m', 'Last 3 months'], ['year', 'This year'],
+  ['all', 'All time'], ['month', 'This month'], ['last-month', 'Last month'], ['3m', 'Last 3 months'], ['year', 'This year'], ['custom', '📅 Pick date'],
 ];
 const SORT_CHIPS: [TxSort, string][] = [
   ['newest', '🕐 Newest'], ['oldest', 'Oldest'], ['biggest', '📈 Biggest'], ['smallest', '📉 Smallest'],
@@ -107,6 +113,49 @@ function ChipRow<T extends string>({ label, options, value, onChange }: {
   );
 }
 
+// Small label over each group inside the Filters panel.
+function FilterGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-1.5">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+// "Pick date": one day, or a From–To range (leave To empty for just one day).
+function DatePick({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {
+  const today = dayKey(new Date());
+  const yesterday = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return dayKey(d); })();
+  const input = 'rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-1.5 text-sm text-gray-800 dark:text-gray-100';
+  const oneDay = !to || to === from;
+  return (
+    <div className="mt-3 flex flex-wrap items-end gap-3" data-testid="date-pick">
+      <label className="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">
+        {oneDay ? 'Date' : 'From'}
+        <input type="date" aria-label={oneDay ? 'Date' : 'From'} className={input} value={from} max={today}
+          onChange={e => onChange(e.target.value, to)} />
+      </label>
+      <label className="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">
+        To <span className="font-normal">(optional)</span>
+        <input type="date" aria-label="To" className={input} value={to} min={from || undefined} max={today}
+          onChange={e => onChange(from, e.target.value)} />
+      </label>
+      <div className="flex gap-2 pb-0.5">
+        <button type="button" className={chipCls(oneDay && from === today)} onClick={() => onChange(today, '')}>Today</button>
+        <button type="button" className={chipCls(oneDay && from === yesterday)} onClick={() => onChange(yesterday, '')}>Yesterday</button>
+        {to && (
+          <button type="button" className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" onClick={() => onChange(from, '')}>
+            Just one day
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const labelOf = <T extends string>(options: [T, string][], v: T) => options.find(([k]) => k === v)?.[1] ?? v;
+
 function formatDate(dateStr: string) {
   return new Date(dateStr).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
@@ -116,16 +165,51 @@ function bankLastLabel(iso: string | null | undefined) {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
-export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' | 'CREDIT' }) {
+type SearchParamsRecord = Record<string, string | string[] | undefined>;
+
+function toParams(rec?: SearchParamsRecord) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(rec ?? {})) {
+    const one = Array.isArray(v) ? v[0] : v;
+    if (one !== undefined) p.set(k, one);
+  }
+  return p;
+}
+
+// Keyboard shortcuts only fire when you're not typing somewhere or in a pop-up.
+function isTypingTarget(el: EventTarget | null) {
+  if (!(el instanceof HTMLElement)) return false;
+  return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+}
+
+export default function TransactionList({ initialAdd, initialSearch }: {
+  initialAdd?: 'DEBIT' | 'CREDIT';
+  /** The page's query string: filters from a link (see txFilters' URL contract). */
+  initialSearch?: SearchParamsRecord;
+}) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const [searchInput, setSearchInput] = useState('');
+  // Filters start from the URL (?type=DEBIT&period=month…), so links from the
+  // Dashboard, a refresh, or Back from a transaction show the same list.
+  const [initialFilters] = useState(() => filtersFromParams(toParams(initialSearch)));
+  const [searchInput, setSearchInput] = useState(initialFilters.search);
   const search = useDebounce(searchInput, 300).trim();
-  const [f, setF] = useState<Omit<TxFilters, 'search'>>(DEFAULT_FILTERS);
+  const [f, setF] = useState<Omit<TxFilters, 'search'>>(() => {
+    const { search: _s, ...rest } = initialFilters; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return rest;
+  });
+  const searchRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF(prev => ({ ...prev, [k]: v }));
   const filters: TxFilters = useMemo(() => ({ ...f, search }), [f, search]);
+  // The Filters panel folds away (like the phone's Filters sheet) so the list
+  // gets the page. Open/closed is remembered in this browser.
+  const filtersOpenPref = useLocalPref<boolean>('velora-tx-filters-open', false, {
+    parse: raw => raw === '1',
+    serialize: v => (v ? '1' : '0'),
+  });
+  const filtersOpen = filtersOpenPref.value;
 
   // ?add=expense|income opens the Add form with that type picked (once).
   const [addType, setAddType] = useState<'DEBIT' | 'CREDIT' | null>(initialAdd ?? null);
@@ -138,6 +222,30 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
       window.history.replaceState(window.history.state, '', url.pathname + url.search);
     } catch { /* not in a browser */ }
   }, [initialAdd]);
+
+  // Back/forward can restore this page with the props of its first visit;
+  // the address bar is the truth, so re-read it once on mount.
+  useEffect(() => {
+    let fromUrl: TxFilters;
+    try { fromUrl = filtersFromParams(new URLSearchParams(window.location.search)); } catch { return; }
+    if (filtersToParams(fromUrl).toString() === filtersToParams(initialFilters).toString()) return;
+    const { search: q, ...rest } = fromUrl;
+    setF(rest);
+    setSearchInput(q);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Filters → URL, replacing the history entry (no Back-button spam). Native
+  // replaceState keeps Next's router in sync without a server round-trip.
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const next = filtersToParams({ ...f, search }, url.searchParams);
+      const qs = next.toString();
+      rememberListQuery(filtersToParams({ ...f, search }).toString());
+      if (qs === url.searchParams.toString()) return;
+      window.history.replaceState(window.history.state, '', url.pathname + (qs ? `?${qs}` : ''));
+    } catch { /* not in a browser */ }
+  }, [f, search]);
 
   const [showBanks, setShowBanks] = useState(false);
 
@@ -174,7 +282,7 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
   // even if the list stays open across midnight at a month's end.
   const pinnedNow = useMemo(() => new Date(), [filters]); // eslint-disable-line react-hooks/exhaustive-deps
   const {
-    data, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage,
+    data, isLoading, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage,
   } = useInfiniteQuery({
     queryKey: ['transactions', 'list', filters, pinnedNow.toDateString()],
     initialPageParam: 1,
@@ -186,15 +294,37 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
 
   // Rows deleted but still inside their Undo window.
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  // …and ones deleted from the full transaction page, still inside their Undo.
+  const pendingFromDetail = usePendingDeletes();
   const rows = useMemo(() => {
     // A row can shift onto the next page after a delete elsewhere; show it once.
     const seen = new Set<string>();
     return (data?.pages ?? []).flatMap(p => p.data)
-      .filter(t => !hidden.has(t.id) && (seen.has(t.id) ? false : (seen.add(t.id), true)));
-  }, [data, hidden]);
+      .filter(t => !hidden.has(t.id) && !pendingFromDetail.has(t.id) && (seen.has(t.id) ? false : (seen.add(t.id), true)));
+  }, [data, hidden, pendingFromDetail]);
   const meta = data?.pages[0]?.meta;
   const total = meta?.total ?? 0;
   const byDate = f.sort === 'newest' || f.sort === 'oldest';
+  const dayGroups = useMemo(() => (byDate ? groupByDay(rows) : []), [rows, byDate]);
+
+  // Shortcuts: "/" jumps to search, "n" opens Add transaction.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setAddType(null);
+        setShowAdd(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   function refreshAfterChange() {
     queryClient.invalidateQueries({ queryKey: ['transactions'] });
@@ -293,6 +423,8 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
   // ── Select mode: tick rows (Shift-click for a range), then delete them ───
   const [selected, setSelected] = useState<Set<string> | null>(null); // null = not selecting
   const selecting = selected !== null;
+  // The row whose edit form is open right under it (one at a time).
+  const [editingId, setEditingId] = useState<string | null>(null);
   const lastPicked = useRef<string | null>(null);
   const selectedRows = useMemo(() => (selected ? rows.filter(r => selected.has(r.id)) : []), [rows, selected]);
   const allSelected = rows.length > 0 && selectedRows.length === rows.length;
@@ -393,6 +525,28 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
   }
 
   const hasFilters = !!(searchInput || f.type || f.categoryId || f.source || f.bankId || f.period !== 'all');
+  function clearFilters() { setSearchInput(''); setF(prev => ({ ...DEFAULT_FILTERS, sort: prev.sort })); }
+
+  // What's on (search excluded — it's always visible), for the folded summary
+  // and the count on the Filters button. Each chip clears just that filter.
+  const activeChips: { key: string; label: string; clear: () => void }[] = [];
+  if (f.period !== 'all') activeChips.push({
+    key: 'period',
+    label: f.period === 'custom' ? customLabel(f.from, f.to) : labelOf(PERIOD_CHIPS, f.period),
+    clear: () => setF(prev => ({ ...prev, period: 'all', from: '', to: '' })),
+  });
+  if (f.type) activeChips.push({ key: 'type', label: labelOf(TYPE_CHIPS, f.type), clear: () => set('type', '') });
+  if (f.source) activeChips.push({ key: 'source', label: labelOf(SOURCE_CHIPS, f.source), clear: () => set('source', '') });
+  if (f.bankId) {
+    const name = f.bankId === 'none' ? 'No bank' : `🏦 ${banks?.find(b => b.id === f.bankId)?.name ?? 'Bank'}`;
+    activeChips.push({ key: 'bank', label: name, clear: () => set('bankId', '') });
+  }
+  if (f.categoryId) {
+    const c = categories?.find(x => x.id === f.categoryId);
+    activeChips.push({ key: 'cat', label: c ? `${c.icon} ${c.name}` : 'Category', clear: () => set('categoryId', '') });
+  }
+  if (f.sort !== 'newest') activeChips.push({ key: 'sort', label: labelOf(SORT_CHIPS, f.sort), clear: () => set('sort', 'newest') });
+  const nFilters = activeChips.length;
   // Same maths as the phone: refunds count as money received.
   const { spent, received } = summarize(meta?.totals);
 
@@ -408,9 +562,10 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
 
   function renderRow(tx: Transaction) {
     const isSel = !!selected?.has(tx.id);
+    const editing = !selecting && editingId === tx.id;
     return (
+      <div key={tx.id} className={editing ? 'bg-indigo-50/40 dark:bg-indigo-500/5' : undefined}>
       <div
-        key={tx.id}
         data-testid="tx-row"
         className={`relative flex items-center transition-colors group ${
           isSel ? 'bg-indigo-50 dark:bg-indigo-500/10' : 'hover:bg-gray-50 dark:hover:bg-gray-700/50'
@@ -441,9 +596,18 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
             {rowBody(tx)}
           </div>
         ) : (
-          <Link href={`/transactions/${tx.id}`} className="flex-1 min-w-0 flex items-center gap-4 px-6 py-4">
+          // A click opens the edit form right here, under the row.
+          <button
+            type="button"
+            onClick={() => setEditingId(editing ? null : tx.id)}
+            aria-expanded={editing}
+            aria-controls={`edit-${tx.id}`}
+            aria-label={`Edit ${tx.merchant}`}
+            title={editing ? 'Close' : 'Click to edit'}
+            className="flex-1 min-w-0 flex items-center gap-4 px-6 py-4 text-left cursor-pointer"
+          >
             {rowBody(tx)}
-          </Link>
+          </button>
         )}
 
         {!selecting && (
@@ -457,6 +621,17 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
             🗑️
           </button>
         )}
+      </div>
+      {editing && (
+        <div id={`edit-${tx.id}`} className="px-6 pb-5 pt-1">
+          <TransactionEditForm
+            id={tx.id}
+            showFullPageLink
+            onDone={() => setEditingId(null)}
+            onCancel={() => setEditingId(null)}
+          />
+        </div>
+      )}
       </div>
     );
   }
@@ -536,100 +711,177 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <h1 className="text-xl font-bold text-gray-900 dark:text-white">Transactions</h1>
           <button
+            type="button"
             onClick={() => { setAddType(null); setShowAdd(true); }}
+            title="Add transaction (shortcut: N)"
+            aria-keyshortcuts="n"
             className="flex items-center gap-2 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 shadow-sm"
           >
             <span className="text-base leading-none">+</span> Add Transaction
           </button>
         </div>
 
-        {/* Filters */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 space-y-3">
-          <div className="relative">
-            <input
-              type="text"
-              placeholder="Search merchant..."
-              aria-label="Search merchant"
-              value={searchInput}
-              onChange={e => setSearchInput(e.target.value)}
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-full px-4 py-2 pl-10 text-sm focus:outline-none focus:border-gray-400"
-            />
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-500 text-sm">🔍</span>
-          </div>
-
-          <ChipRow label="Period" options={PERIOD_CHIPS} value={f.period} onChange={v => set('period', v)} />
-          <ChipRow label="Type" options={TYPE_CHIPS} value={f.type} onChange={v => set('type', v)} />
-          <ChipRow label="Source" options={SOURCE_CHIPS} value={f.source} onChange={v => set('source', v)} />
-
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Bank">
-            <button type="button" aria-pressed={!f.bankId} onClick={() => set('bankId', '')} className={chipCls(!f.bankId)}>
-              All banks
-            </button>
-            {(banks ?? []).map(b => {
-              const hex = bankHex(b.color);
-              const on = f.bankId === b.id;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => set('bankId', on ? '' : b.id)}
-                  className={chipCls(on)}
-                  style={on ? { borderColor: hex } : undefined}
-                >
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hex }} aria-hidden />
-                  <span>{b.name}</span>
-                  <span className="text-xs text-gray-400 dark:text-gray-500 font-normal">
-                    last {bankLastLabel(b.lastTransactionAt)} · {b.transactionCount ?? 0}
-                  </span>
-                </button>
-              );
-            })}
-            {(banks ?? []).length > 0 && (
-              <button type="button" aria-pressed={f.bankId === 'none'} onClick={() => set('bankId', f.bankId === 'none' ? '' : 'none')} className={chipCls(f.bankId === 'none')}>
-                No bank
-              </button>
-            )}
+        {/* Search + a fold-away Filters panel */}
+        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-3 sm:p-4">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <input
+                ref={searchRef}
+                type="search"
+                placeholder="Search merchant   ( / )"
+                aria-label="Search merchant"
+                aria-keyshortcuts="/"
+                value={searchInput}
+                onChange={e => setSearchInput(e.target.value)}
+                className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-full px-4 py-2 pl-10 text-sm focus:outline-none focus:border-gray-400"
+              />
+              <span aria-hidden className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-500 text-sm">🔍</span>
+            </div>
             <button
               type="button"
-              onClick={() => setShowBanks(true)}
-              className="inline-flex items-center px-3 py-1.5 rounded-full text-sm border border-dashed border-violet-300 text-violet-600 dark:border-violet-500/50 dark:text-violet-300 font-semibold"
+              onClick={() => filtersOpenPref.set(!filtersOpen)}
+              aria-expanded={filtersOpen}
+              aria-controls="tx-filter-panel"
+              aria-label={nFilters ? `Filters, ${nFilters} on` : 'Filters'}
+              className={`inline-flex items-center gap-2 rounded-full border pl-3 pr-1.5 py-1.5 text-sm font-semibold transition-colors flex-shrink-0 ${
+                nFilters || filtersOpen
+                  ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200'
+                  : 'border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
+              }`}
             >
-              🏦 Manage banks
+              <span>Filters</span>
+              {nFilters > 0 && (
+                <span className="min-w-5 h-5 px-1.5 rounded-full bg-indigo-600 text-white text-xs leading-5 text-center">{nFilters}</span>
+              )}
+              {/* Circled down-arrow; turns to point up while open */}
+              <span
+                aria-hidden
+                className={`w-6 h-6 rounded-full border border-current flex items-center justify-center text-xs transition-transform duration-200 ${filtersOpen ? 'rotate-180' : ''}`}
+              >
+                ▾
+              </span>
             </button>
           </div>
 
-          {(categories ?? []).length > 0 && (
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Category">
-              <button type="button" aria-pressed={!f.categoryId} onClick={() => set('categoryId', '')} className={chipCls(!f.categoryId)}>
-                All categories
-              </button>
-              {(categories ?? []).map(c => (
+          {/* Folded: what's on, each removable in one click */}
+          {!filtersOpen && activeChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mt-3" aria-label="Active filters" data-testid="active-filters">
+              {activeChips.map(c => (
                 <button
-                  key={c.id}
+                  key={c.key}
                   type="button"
-                  aria-pressed={f.categoryId === c.id}
-                  onClick={() => set('categoryId', f.categoryId === c.id ? '' : c.id)}
-                  className={chipCls(f.categoryId === c.id)}
+                  onClick={c.clear}
+                  aria-label={`Remove filter ${c.label}`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 px-3 py-1 text-xs font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-500/25"
                 >
-                  {c.icon} {c.name}
+                  {c.label} <span aria-hidden className="opacity-70">✕</span>
                 </button>
               ))}
+              <button type="button" onClick={clearFilters} className="text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">
+                Clear all
+              </button>
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <ChipRow label="Sort" options={SORT_CHIPS} value={f.sort} onChange={v => set('sort', v)} />
-            {hasFilters && (
-              <button
-                type="button"
-                onClick={() => { setSearchInput(''); setF(prev => ({ ...DEFAULT_FILTERS, sort: prev.sort })); }}
-                className="text-sm text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
+          {filtersOpen && (
+            <div id="tx-filter-panel" className="mt-4 space-y-4" style={{ animation: 'dropdownIn 0.15s ease-out' }}>
+              <FilterGroup title="When">
+                <ChipRow
+                  label="Period"
+                  options={PERIOD_CHIPS}
+                  value={f.period}
+                  onChange={v => setF(prev => ({
+                    ...prev,
+                    period: v,
+                    // "Pick date" starts on today, so the list is never empty-handed.
+                    ...(v === 'custom' ? (prev.from || prev.to ? {} : { from: dayKey(new Date()), to: '' }) : { from: '', to: '' }),
+                  }))}
+                />
+                {f.period === 'custom' && (
+                  <DatePick from={f.from} to={f.to} onChange={(from, to) => setF(prev => ({ ...prev, from, to }))} />
+                )}
+              </FilterGroup>
+              <FilterGroup title="Type">
+                <ChipRow label="Type" options={TYPE_CHIPS} value={f.type} onChange={v => set('type', v)} />
+              </FilterGroup>
+              <FilterGroup title="Source">
+                <ChipRow label="Source" options={SOURCE_CHIPS} value={f.source} onChange={v => set('source', v)} />
+              </FilterGroup>
+
+              <FilterGroup title="Bank">
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Bank">
+                  <button type="button" aria-pressed={!f.bankId} onClick={() => set('bankId', '')} className={chipCls(!f.bankId)}>
+                    All banks
+                  </button>
+                  {(banks ?? []).map(b => {
+                    const hex = bankHex(b.color);
+                    const on = f.bankId === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => set('bankId', on ? '' : b.id)}
+                        className={chipCls(on)}
+                        style={on ? { borderColor: hex } : undefined}
+                      >
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hex }} aria-hidden />
+                        <span>{b.name}</span>
+                        <span className="text-xs text-gray-400 dark:text-gray-500 font-normal">
+                          last {bankLastLabel(b.lastTransactionAt)} · {b.transactionCount ?? 0}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {(banks ?? []).length > 0 && (
+                    <button type="button" aria-pressed={f.bankId === 'none'} onClick={() => set('bankId', f.bankId === 'none' ? '' : 'none')} className={chipCls(f.bankId === 'none')}>
+                      No bank
+                    </button>
+                  )}
+                </div>
+              </FilterGroup>
+
+              {(categories ?? []).length > 0 && (
+                <FilterGroup title="Category">
+                  <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1" role="group" aria-label="Category">
+                    <button type="button" aria-pressed={!f.categoryId} onClick={() => set('categoryId', '')} className={chipCls(!f.categoryId)}>
+                      All categories
+                    </button>
+                    {(categories ?? []).map(c => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={f.categoryId === c.id}
+                        onClick={() => set('categoryId', f.categoryId === c.id ? '' : c.id)}
+                        className={chipCls(f.categoryId === c.id)}
+                      >
+                        {c.icon} {c.name}
+                      </button>
+                    ))}
+                  </div>
+                </FilterGroup>
+              )}
+
+              <FilterGroup title="Sort">
+                <ChipRow label="Sort" options={SORT_CHIPS} value={f.sort} onChange={v => set('sort', v)} />
+              </FilterGroup>
+
+              <div className="flex items-center justify-between gap-3 pt-1 border-t border-gray-100 dark:border-gray-700">
+                {hasFilters ? (
+                  <button type="button" onClick={clearFilters} className="pt-3 text-sm text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">
+                    Clear filters
+                  </button>
+                ) : <span />}
+                <button
+                  type="button"
+                  onClick={() => filtersOpenPref.set(false)}
+                  className="pt-3 text-sm font-semibold text-indigo-600 dark:text-indigo-300"
+                >
+                  Done ▴
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Count + totals + the way into Fix names & categories */}
@@ -646,11 +898,18 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowBanks(true)}
+            className="rounded-full border border-dashed border-violet-300 text-violet-600 dark:border-violet-500/50 dark:text-violet-300 px-3 py-1.5 text-sm font-semibold hover:bg-violet-50 dark:hover:bg-violet-500/10"
+          >
+            🏦 Manage banks
+          </button>
           {rows.length > 0 && !selecting && (
             <button
               type="button"
-              onClick={() => { lastPicked.current = null; setSelected(new Set()); }}
+              onClick={() => { lastPicked.current = null; setEditingId(null); setSelected(new Set()); }}
               className="rounded-full border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
             >
               ☑ Select
@@ -675,7 +934,7 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
           <div
             role="toolbar"
             aria-label="Selected transactions"
-            className="sticky top-2 z-20 flex items-center gap-2 flex-wrap rounded-2xl border-2 border-indigo-400 bg-white dark:bg-gray-800 px-4 py-2.5 shadow-md"
+            className="sticky top-[calc(var(--nav-h)+0.5rem)] z-20 flex items-center gap-2 flex-wrap rounded-2xl border-2 border-indigo-400 bg-white dark:bg-gray-800 px-4 py-2.5 shadow-md"
           >
             <p className="text-sm font-bold text-gray-900 dark:text-white" data-testid="selected-count">
               {selectedRows.length} selected
@@ -732,7 +991,17 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
               ))}
             </div>
           ) : error ? (
-            <div className="px-6 py-12 text-center text-sm text-gray-400 dark:text-gray-500">Failed to load transactions.</div>
+            <div role="alert" className="px-6 py-12 text-center">
+              <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">Couldn’t load transactions.</p>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">Check your connection. If Velora was idle, the server may still be waking up.</p>
+              <button
+                type="button"
+                onClick={() => refetch()}
+                className="mt-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+              >
+                Try again
+              </button>
+            </div>
           ) : rows.length === 0 ? (
             <div className="px-6 py-12 text-center">
               <p className="text-3xl">📭</p>
@@ -743,7 +1012,7 @@ export default function TransactionList({ initialAdd }: { initialAdd?: 'DEBIT' |
               )}
             </div>
           ) : byDate ? (
-            groupByDay(rows).map((g, i) => (
+            dayGroups.map((g, i) => (
               <section key={`${g.key}-${i}`} aria-label={g.label}>
                 <h2 className="px-6 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-900/40 border-b border-gray-100 dark:border-gray-700">
                   {g.label}

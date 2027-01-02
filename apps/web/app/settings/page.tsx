@@ -6,6 +6,8 @@ import EmergencyModeSetting from './EmergencyModeSetting';
 import JobFinderSetting from './JobFinderSetting';
 import AppNav from '@/components/AppNav';
 
+export const metadata = { title: 'Settings' };
+
 export default async function SettingsPage() {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');

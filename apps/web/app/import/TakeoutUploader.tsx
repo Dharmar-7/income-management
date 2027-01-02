@@ -160,11 +160,12 @@ export default function TakeoutUploader() {
           <div className="flex gap-3">
             <a
               href="/dashboard"
-              className="flex-1 text-center rounded-full bg-black py-3 text-white font-medium hover:bg-gray-800 transition-colors"
+              className="flex-1 text-center rounded-full bg-black dark:bg-indigo-600 py-3 text-white font-medium hover:bg-gray-800 dark:hover:bg-indigo-500 transition-colors"
             >
               View Dashboard
             </a>
             <button
+              type="button"
               onClick={reset}
               className="flex-1 rounded-full border border-gray-300 dark:border-gray-600 py-3 text-gray-700 dark:text-gray-300 font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             >
@@ -182,7 +183,7 @@ export default function TakeoutUploader() {
           <p className="text-sm text-red-600 mb-6">{error}</p>
           <button
             onClick={reset}
-            className="rounded-full bg-black px-6 py-3 text-white font-medium hover:bg-gray-800 transition-colors"
+            className="rounded-full bg-black dark:bg-indigo-600 px-6 py-3 text-white font-medium hover:bg-gray-800 dark:hover:bg-indigo-500 transition-colors"
           >
             Try Again
           </button>

@@ -6,6 +6,22 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  /* Height of the sticky top bar (AppNav) — sticky toolbars sit just under it. */
+  --nav-h: 3.75rem;
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+/* Visible keyboard focus everywhere (not shown for mouse clicks). */
+:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+.dark :focus-visible {
+  outline-color: #a5b4fc;
 }
 
 @theme inline {

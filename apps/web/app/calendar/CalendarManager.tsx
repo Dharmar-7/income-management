@@ -5,8 +5,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { useUndoDelete } from '@/lib/useUndoDelete';
 import {
-  cardCls, Chips, ConfirmDialog, type ConfirmData, formatINR, ghostBtn, inputCls, labelCls, Modal, PageHeader,
+  cardCls, Chips, Field, formatINR, ghostBtn, inputCls, labelCls, ListSkeleton, LoadError, Modal, PageHeader,
   primaryBtn, SlowSaveHint, todayISO,
 } from '@/components/ui';
 
@@ -71,7 +72,6 @@ export default function CalendarManager() {
   const toast = useToast();
   const [form, setForm] = useState<{ editing: Occasion | null } | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [confirm, setConfirm] = useState<ConfirmData | null>(null);
 
   const cal = useQuery<CalEvent[]>({
     queryKey: ['calendar'],
@@ -86,7 +86,7 @@ export default function CalendarManager() {
 
   function invalidate() {
     qc.invalidateQueries({ queryKey: ['calendar'] });
-    qc.invalidateQueries({ queryKey: ['events'] });
+    return qc.invalidateQueries({ queryKey: ['events'] });
   }
 
   const days = useMemo(() => {
@@ -100,24 +100,19 @@ export default function CalendarManager() {
     return out;
   }, [cal.data]);
 
-  const occasions = events.data ?? []; // soonest first
+  // Delete with Undo: the occasion disappears now; the server delete waits for the Undo window.
+  const undo = useUndoDelete<Occasion>({
+    commit: async o => apiFetch(`/events/${o.id}`, (await getToken())!, { method: 'DELETE' }),
+    label: o => o.title,
+    onDone: () => invalidate(),
+  });
+
+  const occasions = (events.data ?? []).filter(o => !undo.isHidden(o.id)); // soonest first
   const groups = TYPES.map(t => ({ ...t, items: occasions.filter(o => o.type === t.value) })).filter(g => g.items.length);
 
   function remove(o: Occasion) {
     setForm(null);
-    setConfirm({
-      title: 'Delete occasion', icon: '🗑️', confirmLabel: 'Delete', destructive: true,
-      message: `Delete "${o.title}"? This cannot be undone.`,
-      onConfirm: async () => {
-        try {
-          await apiFetch(`/events/${o.id}`, (await getToken())!, { method: 'DELETE' });
-          invalidate();
-          toast.show(`Deleted “${o.title}”`, { type: 'success' });
-        } catch {
-          toast.show('Couldn’t delete the occasion.', { type: 'error' });
-        }
-      },
-    });
+    undo.remove(o);
   }
 
   const occasionRow = (o: Occasion) => (
@@ -138,7 +133,7 @@ export default function CalendarManager() {
         onClick={() => remove(o)}
         aria-label={`Delete ${o.title}`}
         title="Delete"
-        className="px-4 py-3 text-base opacity-60 hover:opacity-100"
+        className="px-4 py-3 text-base opacity-60 hover:opacity-100 focus-visible:opacity-100"
       >
         🗑️
       </button>
@@ -155,12 +150,13 @@ export default function CalendarManager() {
         action={<button onClick={() => setForm({ editing: null })} className={primaryBtn}>＋ Occasion</button>}
       />
 
-      {(cal.isLoading || events.isLoading) && <p className="text-gray-400 text-sm">Loading…</p>}
 
       <div className="grid gap-6 lg:grid-cols-2 items-start">
         <section>
           <h2 className="font-bold text-gray-900 dark:text-white mb-3">Occasions</h2>
-          {occasions.length === 0 && !events.isLoading && (
+          {events.isLoading && <ListSkeleton rows={3} label="Loading occasions" />}
+          {events.isError && !events.data && <LoadError what="your occasions" onRetry={() => events.refetch()} />}
+          {occasions.length === 0 && events.isSuccess && (
             <div className={`${cardCls} p-6 text-center`}>
               <p className="text-3xl">🎂</p>
               <p className="text-sm text-gray-500 mt-2">Add birthdays, anniversaries and festivals so you never miss one.</p>
@@ -187,7 +183,9 @@ export default function CalendarManager() {
 
         <section>
           <h2 className="font-bold text-gray-900 dark:text-white mb-3">Next 60 days</h2>
-          {days.length === 0 && !cal.isLoading && <p className="text-sm text-gray-500">Nothing dated in the next 60 days.</p>}
+          {cal.isLoading && <ListSkeleton rows={3} label="Loading timeline" />}
+          {cal.isError && !cal.data && <LoadError what="the timeline" onRetry={() => cal.refetch()} />}
+          {days.length === 0 && cal.isSuccess && <p className="text-sm text-gray-500">Nothing dated in the next 60 days.</p>}
           <div className="space-y-3">
             {days.map(d => (
               <div key={d.key} className={`${cardCls} p-4`}>
@@ -222,7 +220,6 @@ export default function CalendarManager() {
           onSaved={msg => { setForm(null); invalidate(); toast.show(msg, { type: 'success' }); }}
         />
       )}
-      {confirm && <ConfirmDialog data={confirm} onClose={() => setConfirm(null)} />}
     </>
   );
 }
@@ -233,13 +230,15 @@ function OccasionForm({ editing, onClose, onSaved, onDelete }: {
   const { getToken } = useAuth();
   const [title, setTitle] = useState(editing?.title ?? '');
   const [type, setType] = useState<EventType>(editing?.type ?? 'BIRTHDAY');
-  const [date, setDate] = useState(editing ? editing.date.slice(0, 10) : '');
+  const [date, setDate] = useState(editing ? todayISO(new Date(editing.date)) : '');
   const [isSelf, setIsSelf] = useState(editing?.isSelf ?? false);
   const [personName, setPersonName] = useState(editing?.personName ?? '');
   const [notify, setNotify] = useState(String(editing?.notifyDaysBefore ?? 0));
   const [note, setNote] = useState(editing?.note ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const snapshot = JSON.stringify([title, type, date, isSelf, personName, notify, note]);
+  const [initial] = useState(snapshot);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -265,39 +264,34 @@ function OccasionForm({ editing, onClose, onSaved, onDelete }: {
   }
 
   return (
-    <Modal title={editing ? 'Edit occasion' : 'New occasion'} onClose={onClose} wide>
+    <Modal title={editing ? 'Edit occasion' : 'New occasion'} onClose={onClose} wide dirty={!saving && snapshot !== initial}>
       <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label className={labelCls}>Type</label>
+        <div role="group" aria-label="Type">
+          <span className={labelCls}>Type</span>
           <Chips options={TYPES.map(t => ({ value: t.value, label: `${t.icon} ${t.label}` }))} value={type} onChange={setType} />
         </div>
-        <div>
-          <label className={labelCls}>Title</label>
+        <Field label="Title">
           <input autoFocus className={inputCls} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Amma’s birthday, Diwali" maxLength={100} />
-        </div>
-        <div>
-          <label className={labelCls}>Date{type === 'BIRTHDAY' ? ' (birth date, for “turning N”)' : ''}</label>
+        </Field>
+        <Field label={`Date${type === 'BIRTHDAY' ? ' (birth date, for “turning N”)' : ''}`} hint="Repeats every year on this day.">
           <input type="date" className={inputCls} value={date} onChange={e => setDate(e.target.value)} />
-          <p className="text-[11px] text-gray-400 mt-1">Repeats every year on this day.</p>
-        </div>
+        </Field>
         <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
           <input type="checkbox" checked={isSelf} onChange={e => setIsSelf(e.target.checked)} className="accent-indigo-600 w-4 h-4" />
           This is about me (my own birthday or anniversary)
         </label>
         {!isSelf && (
-          <div>
-            <label className={labelCls}>Person <span className="text-gray-300">(optional)</span></label>
+          <Field label={<>Person <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
             <input className={inputCls} value={personName} onChange={e => setPersonName(e.target.value)} maxLength={100} />
-          </div>
+          </Field>
         )}
-        <div>
-          <label className={labelCls}>Remind me (on the phone app)</label>
+        <div role="group" aria-label="Remind me">
+          <span className={labelCls}>Remind me (on the phone app)</span>
           <Chips options={NOTIFY} value={notify} onChange={setNotify} />
         </div>
-        <div>
-          <label className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+        <Field label={<>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
           <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} maxLength={300} />
-        </div>
+        </Field>
         {error && <p className="text-xs text-rose-500">{error}</p>}
         <div className="flex gap-3">
           {onDelete && <button type="button" onClick={onDelete} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-rose-500 border border-rose-200 dark:border-rose-500/30">Delete</button>}

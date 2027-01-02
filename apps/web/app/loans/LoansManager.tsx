@@ -6,9 +6,10 @@ import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import TransactionPicker, { type PickerTx } from '@/components/TransactionPicker';
+import { useUndoDelete } from '@/lib/useUndoDelete';
 import {
-  cardCls, Chips, ConfirmDialog, type ConfirmData, dueLabel, formatINR, ghostBtn, inputCls, labelCls,
-  Modal, PageHeader, primaryBtn, SlowSaveHint, todayISO,
+  amountInputProps, cardCls, Chips, dueLabel, Field, formatINR, ghostBtn, inputCls, labelCls,
+  ListSkeleton, LoadError, Modal, PageHeader, primaryBtn, SlowSaveHint, todayISO,
 } from '@/components/ui';
 
 // Web version of the mobile Loans screen: track EMIs, pay them (linking the
@@ -55,14 +56,20 @@ export default function LoansManager() {
   const toast = useToast();
   const [form, setForm] = useState<{ editing: LoanItem | null } | null>(null);
   const [paying, setPaying] = useState<LoanItem | null>(null);
-  const [confirm, setConfirm] = useState<ConfirmData | null>(null);
 
-  const { data, isLoading } = useQuery<LoanItem[]>({
+  const { data, isLoading, isError, refetch } = useQuery<LoanItem[]>({
     queryKey: ['loans'],
     queryFn: async () => apiFetch('/loans', (await getToken())!),
   });
 
-  const loans = data ?? [];
+  // Delete with Undo: nothing is removed on the server until the Undo window closes.
+  const undo = useUndoDelete<LoanItem>({
+    commit: async loan => apiFetch(`/loans/${loan.id}`, (await getToken())!, { method: 'DELETE' }),
+    label: loan => loan.name,
+    onDone: () => qc.invalidateQueries({ queryKey: ['loans'] }),
+  });
+
+  const loans = (data ?? []).filter(l => !undo.isHidden(l.id));
   const active = loans.filter(l => l.isActive);
   const outstanding = active.reduce((s, l) => s + l.outstandingBalance, 0);
   const monthly = active.reduce((s, l) => s + l.emiAmount, 0);
@@ -89,19 +96,7 @@ export default function LoansManager() {
   }
 
   function remove(loan: LoanItem) {
-    setConfirm({
-      title: 'Delete loan', icon: '🗑️', confirmLabel: 'Delete', destructive: true,
-      message: `Delete "${loan.name}"? All payment history will be lost.`,
-      onConfirm: async () => {
-        try {
-          await apiFetch(`/loans/${loan.id}`, (await getToken())!, { method: 'DELETE' });
-          qc.invalidateQueries({ queryKey: ['loans'] });
-          toast.show(`Deleted “${loan.name}”`, { type: 'success' });
-        } catch (e) {
-          toast.show(e instanceof Error ? `Couldn’t delete: ${e.message}` : 'Couldn’t delete', { type: 'error' });
-        }
-      },
-    });
+    undo.remove(loan, `Deleted “${loan.name}” and its payment history`);
   }
 
   return (
@@ -125,8 +120,9 @@ export default function LoansManager() {
         </div>
       )}
 
-      {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
-      {!isLoading && loans.length === 0 && (
+      {isLoading && <div className="max-w-xl"><ListSkeleton rows={3} label="Loading loans" /></div>}
+      {isError && !data && <LoadError what="your loans" onRetry={() => refetch()} className="max-w-xl" />}
+      {!isLoading && !isError && loans.length === 0 && (
         <div className={`${cardCls} p-8 text-center max-w-xl`}>
           <p className="text-4xl">🏦</p>
           <h3 className="text-lg font-bold text-gray-900 dark:text-white mt-2">No loans tracked</h3>
@@ -191,7 +187,6 @@ export default function LoansManager() {
           onPick={tx => pay(paying, tx)}
         />
       )}
-      {confirm && <ConfirmDialog data={confirm} onClose={() => setConfirm(null)} />}
     </>
   );
 }
@@ -214,10 +209,12 @@ function LoanForm({ editing, onClose, onSaved }: { editing: LoanItem | null; onC
   const [rate, setRate] = useState(editing ? String(editing.interestRate) : '');
   const [tenure, setTenure] = useState(editing ? String(editing.tenure) : '');
   const [emiDay, setEmiDay] = useState(editing ? String(editing.emiDay) : '5');
-  const [startDate, setStartDate] = useState(editing ? editing.startDate.slice(0, 10) : todayISO());
+  const [startDate, setStartDate] = useState(editing ? todayISO(new Date(editing.startDate)) : todayISO());
   const [note, setNote] = useState(editing?.note ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [initial] = useState(() => JSON.stringify([loanType, name, lender, principal, rate, tenure, emiDay, startDate, note]));
+  const dirty = JSON.stringify([loanType, name, lender, principal, rate, tenure, emiDay, startDate, note]) !== initial;
 
   // Standard EMI formula: P·r·(1+r)^n / ((1+r)^n − 1), r = monthly rate.
   const emiPreview = useMemo(() => {
@@ -270,38 +267,33 @@ function LoanForm({ editing, onClose, onSaved }: { editing: LoanItem | null; onC
   }
 
   return (
-    <Modal title={editing ? 'Edit loan' : 'Add loan'} subtitle={editing ? 'Only the name and note can be changed after a loan is created.' : undefined} onClose={onClose} wide>
+    <Modal title={editing ? 'Edit loan' : 'Add loan'} subtitle={editing ? 'Only the name and note can be changed after a loan is created.' : undefined} onClose={onClose} wide dirty={dirty && !saving}>
       <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label className={labelCls}>Loan type</label>
+        <div role="group" aria-label="Loan type">
+          <span className={labelCls}>Loan type</span>
           <Chips
             options={(Object.keys(LOAN_META) as LoanType[]).map(k => ({ value: k, label: `${LOAN_META[k].icon} ${LOAN_META[k].label}` }))}
             value={loanType} onChange={setLoanType} disabled={!!editing}
           />
         </div>
-        <div>
-          <label className={labelCls}>Loan name</label>
+        <Field label="Loan name">
           <input className={inputCls} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. SBI Home Loan, HDFC Car" maxLength={120} />
-        </div>
-        <div>
-          <label className={labelCls}>Lender / bank</label>
+        </Field>
+        <Field label="Lender / bank">
           <input className={inputCls} value={lender} onChange={e => setLender(e.target.value)} placeholder="e.g. SBI, HDFC, Bajaj" disabled={!!editing} />
-        </div>
+        </Field>
         {!editing && (
           <>
             <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className={labelCls}>Loan amount (₹)</label>
-                <input type="number" min="1" step="1" className={inputCls} value={principal} onChange={e => setPrincipal(e.target.value)} placeholder="0" />
-              </div>
-              <div>
-                <label className={labelCls}>Interest (% / yr)</label>
-                <input type="number" min="0" step="0.01" className={inputCls} value={rate} onChange={e => setRate(e.target.value)} placeholder="8.5" />
-              </div>
-              <div>
-                <label className={labelCls}>Tenure (months)</label>
-                <input type="number" min="1" step="1" className={inputCls} value={tenure} onChange={e => setTenure(e.target.value)} placeholder="180" />
-              </div>
+              <Field label="Loan amount (₹)">
+                <input type="number" min="1" step="1" {...amountInputProps} className={inputCls} value={principal} onChange={e => setPrincipal(e.target.value)} placeholder="0" />
+              </Field>
+              <Field label="Interest (% / yr)">
+                <input type="number" min="0" step="0.01" {...amountInputProps} className={inputCls} value={rate} onChange={e => setRate(e.target.value)} placeholder="8.5" />
+              </Field>
+              <Field label="Tenure (months)">
+                <input type="number" min="1" step="1" inputMode="numeric" className={inputCls} value={tenure} onChange={e => setTenure(e.target.value)} placeholder="180" />
+              </Field>
             </div>
             {emiPreview !== null && (
               <div className="rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 p-3 text-center">
@@ -310,21 +302,18 @@ function LoanForm({ editing, onClose, onSaved }: { editing: LoanItem | null; onC
               </div>
             )}
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>EMI due day (1–28)</label>
-                <input type="number" min="1" max="28" className={inputCls} value={emiDay} onChange={e => setEmiDay(e.target.value)} />
-              </div>
-              <div>
-                <label className={labelCls}>Start / disbursement date</label>
+              <Field label="EMI due day (1–28)">
+                <input type="number" min="1" max="28" inputMode="numeric" className={inputCls} value={emiDay} onChange={e => setEmiDay(e.target.value)} />
+              </Field>
+              <Field label="Start / disbursement date">
                 <input type="date" className={inputCls} value={startDate} onChange={e => setStartDate(e.target.value)} />
-              </div>
+              </Field>
             </div>
           </>
         )}
-        <div>
-          <label className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+        <Field label={<>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
           <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
-        </div>
+        </Field>
         {error && <p className="text-xs text-rose-500">{error}</p>}
         <div className="flex gap-3">
           <button type="button" onClick={onClose} className={`flex-1 ${ghostBtn}`}>Cancel</button>

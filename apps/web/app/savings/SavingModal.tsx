@@ -5,7 +5,7 @@ import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import type { PickerTx } from '@/components/TransactionPicker';
-import { Modal, SlowSaveHint, formatINR, todayISO, inputCls, labelCls, primaryBtn, ghostBtn } from '@/components/ui';
+import { Modal, SlowSaveHint, amountInputProps, formatINR, todayISO, inputCls, labelCls, primaryBtn, ghostBtn } from '@/components/ui';
 import TransactionLinkField from './TransactionLinkField';
 import { SAVING_TYPE_OPTIONS, sipLabel, type Platform, type Saving, type SavingType } from './savingsTypes';
 
@@ -36,13 +36,15 @@ export default function SavingModal({ platforms, editing, onClose, onSuccess }: 
   const [charges, setCharges] = useState(editing ? String(editing.charges) : '0');
   const [currentValue, setCurrentValue] = useState(editing ? String(editing.currentValue) : '');
   const [sipAmount, setSipAmount] = useState(editing?.sipAmount ? String(editing.sipAmount) : '');
-  const [startDate, setStartDate] = useState(editing ? editing.startDate.slice(0, 10) : todayISO());
-  const [maturityDate, setMaturityDate] = useState(editing?.maturityDate ? editing.maturityDate.slice(0, 10) : '');
+  const [startDate, setStartDate] = useState(editing ? todayISO(new Date(editing.startDate)) : todayISO());
+  const [maturityDate, setMaturityDate] = useState(editing?.maturityDate ? todayISO(new Date(editing.maturityDate)) : '');
   const [platformId, setPlatformId] = useState(editing?.platform?.id ?? '');
   const [note, setNote] = useState(editing?.note ?? '');
   const [linkedTx, setLinkedTx] = useState<PickerTx | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const snapshot = JSON.stringify([savingType, name, investedAmount, charges, currentValue, sipAmount, startDate, maturityDate, platformId, note, linkedTx?.id ?? '']);
+  const [initial] = useState(snapshot);
 
   // A bank link only applies to a brand-new standalone investment (money straight
   // from the bank). Wallet-funded buys draw down the platform balance instead.
@@ -145,9 +147,9 @@ export default function SavingModal({ platforms, editing, onClose, onSuccess }: 
   }
 
   return (
-    <Modal title={isEdit ? `Edit ${editing!.name}` : 'Add Investment'} onClose={onClose} wide>
+    <Modal title={isEdit ? `Edit ${editing!.name}` : 'Add Investment'} onClose={onClose} wide dirty={!loading && snapshot !== initial}>
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <div>
+        <div role="group" aria-label="Type">
           <span className={labelCls}>Type</span>
           <div className="flex flex-wrap gap-2">
             {SAVING_TYPE_OPTIONS.map(opt => (
@@ -166,23 +168,23 @@ export default function SavingModal({ platforms, editing, onClose, onSuccess }: 
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label htmlFor="sv-invested" className={labelCls}>Invested (₹)</label>
-            <input id="sv-invested" type="number" min="0" step="0.01" placeholder="0.00" value={investedAmount} onChange={e => handleInvestedChange(e.target.value)} className={inputCls} />
+            <input id="sv-invested" type="number" min="0" step="0.01" {...amountInputProps} placeholder="0.00" value={investedAmount} onChange={e => handleInvestedChange(e.target.value)} className={inputCls} />
           </div>
           <div>
             <label htmlFor="sv-charges" className={labelCls}>Charges (₹)</label>
-            <input id="sv-charges" type="number" min="0" step="0.01" placeholder="0.00" value={charges} onChange={e => { setCharges(e.target.value); autoFill(investedAmount, e.target.value); }} className={inputCls} />
+            <input id="sv-charges" type="number" min="0" step="0.01" {...amountInputProps} placeholder="0.00" value={charges} onChange={e => { setCharges(e.target.value); autoFill(investedAmount, e.target.value); }} className={inputCls} />
           </div>
           <div>
             <label htmlFor="sv-current" className={labelCls}>Current Value (₹)</label>
-            <input id="sv-current" type="number" min="0" step="0.01" placeholder="0.00" value={currentValue} onChange={e => { setCvTouched(true); setCurrentValue(e.target.value); }} className={inputCls} />
+            <input id="sv-current" type="number" min="0" step="0.01" {...amountInputProps} placeholder="0.00" value={currentValue} onChange={e => { setCvTouched(true); setCurrentValue(e.target.value); }} className={inputCls} />
           </div>
         </div>
 
         <div>
           <label htmlFor="sv-sip" className={labelCls}>
-            {sipLabel(savingType)} <span className="text-gray-300">(optional)</span>
+            {sipLabel(savingType)} <span className="text-gray-300 dark:text-gray-500">(optional)</span>
           </label>
-          <input id="sv-sip" type="number" min="0" step="0.01" placeholder="e.g. 1000 — shows a + button to add each month" value={sipAmount} onChange={e => setSipAmount(e.target.value)} className={inputCls} />
+          <input id="sv-sip" type="number" min="0" step="0.01" {...amountInputProps} placeholder="e.g. 1000 — shows a + button to add each month" value={sipAmount} onChange={e => setSipAmount(e.target.value)} className={inputCls} />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -191,13 +193,13 @@ export default function SavingModal({ platforms, editing, onClose, onSuccess }: 
             <input id="sv-start" type="date" value={startDate} onChange={e => setStartDate(e.target.value)} max={todayISO()} className={inputCls} />
           </div>
           <div>
-            <label htmlFor="sv-maturity" className={labelCls}>Maturity Date <span className="text-gray-300">(optional)</span></label>
+            <label htmlFor="sv-maturity" className={labelCls}>Maturity Date <span className="text-gray-300 dark:text-gray-500">(optional)</span></label>
             <input id="sv-maturity" type="date" value={maturityDate} onChange={e => setMaturityDate(e.target.value)} className={inputCls} />
           </div>
         </div>
 
         {platforms.length > 0 && (
-          <div>
+          <div role="group" aria-label="Platform">
             <span className={labelCls}>
               Platform <span className="text-gray-300 dark:text-gray-600">(optional — deducts from platform balance)</span>
             </span>
@@ -213,7 +215,7 @@ export default function SavingModal({ platforms, editing, onClose, onSuccess }: 
         )}
 
         <div>
-          <label htmlFor="sv-note" className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+          <label htmlFor="sv-note" className={labelCls}>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></label>
           <input id="sv-note" value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Monthly ₹500 SIP" maxLength={300} className={inputCls} />
         </div>
 

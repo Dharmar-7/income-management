@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
-import { todayISO } from '@/components/ui';
+import { Modal, amountInputProps, todayISO } from '@/components/ui';
 import BankChips from '@/app/import/BankChips';
 import BankAskDialog from '@/components/BankAskDialog';
 
@@ -35,6 +35,8 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [askBank, setAskBank] = useState(false); // "Which bank?" before saving with none
+  // Anything typed → closing by the backdrop / ✕ / Esc asks before throwing it away.
+  const dirty = !!(amount || merchant.trim() || description.trim() || categoryId || bankId);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -73,39 +75,14 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
 
   return (
     <>
-    {askBank && (
-      <BankAskDialog
-        onPick={id => { setAskBank(false); setBankId(id); save(id); }}
-        onSkip={() => { setAskBank(false); save(null); }}
-        onCancel={() => setAskBank(false)}
-      />
-    )}
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(0,0,0,0.4)' }}
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Add Transaction"
-        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5"
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Add Transaction</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl leading-none">
-            ✕
-          </button>
-        </div>
-
+    <Modal title="Add Transaction" onClose={onClose} dirty={dirty && !loading}>
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Type toggle */}
           <div className="flex rounded-xl overflow-hidden border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700">
             <button
               type="button"
               onClick={() => setType('DEBIT')}
+              aria-pressed={type === 'DEBIT'}
               className={`flex-1 py-2.5 text-sm font-semibold transition-colors ${
                 type === 'DEBIT'
                   ? 'bg-rose-500 text-white'
@@ -117,6 +94,7 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
             <button
               type="button"
               onClick={() => setType('CREDIT')}
+              aria-pressed={type === 'CREDIT'}
               className={`flex-1 py-2.5 text-sm font-semibold transition-colors ${
                 type === 'CREDIT'
                   ? 'bg-emerald-500 text-white'
@@ -128,6 +106,7 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
             <button
               type="button"
               onClick={() => setType('REFUND')}
+              aria-pressed={type === 'REFUND'}
               className={`flex-1 py-2.5 text-sm font-semibold transition-colors ${
                 type === 'REFUND'
                   ? 'bg-teal-500 text-white'
@@ -139,6 +118,7 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
             <button
               type="button"
               onClick={() => setType('INVESTMENT')}
+              aria-pressed={type === 'INVESTMENT'}
               className={`flex-1 py-2.5 text-sm font-semibold transition-colors ${
                 type === 'INVESTMENT'
                   ? 'bg-indigo-500 text-white'
@@ -151,8 +131,10 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
 
           {/* Amount */}
           <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Amount (₹)</label>
+            <label htmlFor="add-tx-amount" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Amount (₹)</label>
             <input
+              id="add-tx-amount"
+              {...amountInputProps}
               type="number"
               min="0.01"
               step="0.01"
@@ -166,13 +148,14 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
 
           {/* Merchant */}
           <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
+            <label htmlFor="add-tx-merchant" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
               {type === 'DEBIT' ? 'Merchant / Paid to'
                 : type === 'REFUND' ? 'Refunded by'
                 : type === 'INVESTMENT' ? 'Platform / App'
                 : 'Received from'}
             </label>
             <input
+              id="add-tx-merchant"
               type="text"
               placeholder={type === 'DEBIT' ? 'e.g. Electricity Board'
                 : type === 'REFUND' ? 'e.g. IRCTC'
@@ -188,11 +171,12 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
 
           {/* Category chips */}
           <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Category</label>
-            <div className="flex flex-wrap gap-2">
+            <p id="add-tx-cat" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Category</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="add-tx-cat">
               <button
                 type="button"
                 onClick={() => setCategoryId('')}
+                aria-pressed={!categoryId}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
                   !categoryId
                     ? 'bg-violet-600 text-white border-violet-600'
@@ -206,6 +190,7 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
                   key={c.id}
                   type="button"
                   onClick={() => setCategoryId(c.id)}
+                  aria-pressed={categoryId === c.id}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
                     categoryId === c.id
                       ? 'bg-violet-600 text-white border-violet-600'
@@ -220,8 +205,9 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
 
           {/* Date */}
           <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Date</label>
+            <label htmlFor="add-tx-date" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Date</label>
             <input
+              id="add-tx-date"
               type="date"
               value={date}
               onChange={e => setDate(e.target.value)}
@@ -233,18 +219,19 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
 
           {/* Bank */}
           <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
+            <p className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
               Bank <span className="text-gray-300 dark:text-gray-600">(optional)</span>
-            </label>
+            </p>
             <BankChips value={bankId} onChange={setBankId} disabled={loading} label="Bank" />
           </div>
 
           {/* Note */}
           <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
+            <label htmlFor="add-tx-note" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
               Note <span className="text-gray-300 dark:text-gray-600">(optional)</span>
             </label>
             <input
+              id="add-tx-note"
               type="text"
               placeholder="e.g. Q1 electricity bill"
               value={description}
@@ -276,8 +263,15 @@ export default function AddTransactionModal({ categories, initialType, onClose, 
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
+    {/* After the form so it stacks on top of it */}
+    {askBank && (
+      <BankAskDialog
+        onPick={id => { setAskBank(false); setBankId(id); save(id); }}
+        onSkip={() => { setAskBank(false); save(null); }}
+        onCancel={() => setAskBank(false)}
+      />
+    )}
     </>
   );
 }

@@ -63,6 +63,18 @@ export function nextStatus(cur: CheckStatus): CheckStatus {
   return null;
 }
 
+// A habit put away with Archive (GET /habits/archived): hidden from the board,
+// history kept.
+export interface ArchivedHabit {
+  id: string; name: string; icon: string; color: string;
+  archivedAt: string; totalCheckins: number; longestStreak: number;
+}
+
+// Under ['habits'] so every invalidate of the board refreshes it too.
+export function archivedKey(today: string) {
+  return ['habits', 'archived', today] as const;
+}
+
 export function boardKey(today: string, anchor: string) {
   return ['habits', today, anchor] as const;
 }

@@ -5,9 +5,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { useUndoDelete } from '@/lib/useUndoDelete';
 import {
-  cardCls, ConfirmDialog, type ConfirmData, formatINR, ghostBtn, inputCls, labelCls, Modal,
-  PageHeader, primaryBtn, shortDate, SlowSaveHint, todayISO,
+  amountInputProps, cardCls, ConfirmDialog, type ConfirmData, Field, formatINR, ghostBtn, inputCls, labelCls,
+  ListSkeleton, LoadError, Modal, PageHeader, primaryBtn, shortDate, SlowSaveHint, todayISO,
 } from '@/components/ui';
 
 // Web version of the mobile Settlements screen: tabs that track money lent to /
@@ -81,22 +82,29 @@ export default function SettlementsManager() {
   const [leg, setLeg] = useState<{ item: SettlementItem; kind: Kind } | null>(null);
   const [confirm, setConfirm] = useState<ConfirmData | null>(null);
 
-  const { data, isLoading } = useQuery<SettlementItem[]>({
+  const { data, isLoading, isError, refetch } = useQuery<SettlementItem[]>({
     queryKey: ['settlements'],
     queryFn: async () => apiFetch('/settlements', (await getToken())!),
   });
 
-  const all = data ?? [];
+  // Deleting a tab: hidden at once, sent to the server when the Undo window closes.
+  const undo = useUndoDelete<SettlementItem>({
+    commit: async item => apiFetch(`/settlements/${item.id}`, (await getToken())!, { method: 'DELETE' }),
+    label: item => `tab with ${item.personName}`,
+    onDone: () => invalidateAll(),
+  });
+
+  const all = (data ?? []).filter(x => !undo.isHidden(x.id));
   const pending = all.filter(x => x.status === 'PENDING');
   const history = all.filter(x => x.status !== 'PENDING');
   const owedToMe = pending.filter(x => x.direction === 'SENT').reduce((s, x) => s + x.outstanding, 0);
   const iOwe = pending.filter(x => x.direction === 'RECEIVED').reduce((s, x) => s + x.outstanding, 0);
 
   function invalidateAll() {
-    qc.invalidateQueries({ queryKey: ['settlements'] });
     qc.invalidateQueries({ queryKey: ['transactions'] });
     qc.invalidateQueries({ queryKey: ['dashboard'] });
     qc.invalidateQueries({ queryKey: ['banks'] });
+    return qc.invalidateQueries({ queryKey: ['settlements'] });
   }
 
   async function run<T>(action: (token: string) => Promise<T>, onDone: (r: T) => void, failed: string) {
@@ -141,14 +149,8 @@ export default function SettlementsManager() {
   }
 
   function deleteTab(item: SettlementItem) {
-    setConfirm({
-      title: 'Delete this tab', icon: '🗑️', confirmLabel: 'Delete', destructive: true,
-      message: `Remove the whole settlement with ${item.personName}? Every linked transaction is restored to its normal type and reappears in income/expense.`,
-      onConfirm: () => run(
-        t => apiFetch(`/settlements/${item.id}`, t, { method: 'DELETE' }),
-        () => toast.show(`Tab with ${item.personName} deleted`, { type: 'success' }), 'Couldn’t delete the tab',
-      ),
-    });
+    // Its linked transactions go back to normal income/expense once the delete is sent.
+    undo.remove(item, `Tab with ${item.personName} deleted · linked transactions go back to income/expense`);
   }
 
   function reopen(item: SettlementItem) {
@@ -200,9 +202,10 @@ export default function SettlementsManager() {
         </div>
       )}
 
-      {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
+      {isLoading && <div className="max-w-xl"><ListSkeleton rows={3} label="Loading settlements" /></div>}
+      {isError && !data && <LoadError what="your settlements" onRetry={() => refetch()} className="max-w-xl" />}
 
-      {!isLoading && all.length === 0 && (
+      {!isLoading && !isError && all.length === 0 && (
         <div className={`${cardCls} p-8 text-center max-w-xl`}>
           <p className="text-4xl">🔄</p>
           <h3 className="text-lg font-bold text-gray-900 dark:text-white mt-2">How Settlements work</h3>
@@ -408,13 +411,13 @@ function AddSettlementModal({ onClose, onSaved }: { onClose: () => void; onSaved
   }
 
   return (
-    <Modal title="New settlement tab" onClose={onClose} wide>
+    <Modal title="New settlement tab" onClose={onClose} wide dirty={!saving && (!!personName.trim() || !!note.trim() || legs.length > 0 || !!manual)}>
       <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label className={labelCls}>What happened?</label>
+        <div role="group" aria-label="What happened?">
+          <span className={labelCls}>What happened?</span>
           <div className="grid grid-cols-2 gap-2">
             {(['SENT', 'RECEIVED'] as const).map(d => (
-              <button key={d} type="button" onClick={() => changeDirection(d)}
+              <button key={d} type="button" onClick={() => changeDirection(d)} aria-pressed={direction === d}
                 className={`rounded-xl border py-2.5 text-sm font-semibold ${direction === d ? 'border-indigo-500 bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-gray-200 dark:border-gray-600 text-gray-500'}`}>
                 {d === 'SENT' ? '📤 I sent money' : '📥 I received money'}
               </button>
@@ -427,13 +430,12 @@ function AddSettlementModal({ onClose, onSaved }: { onClose: () => void; onSaved
           </p>
         </div>
 
-        <div>
-          <label className={labelCls}>Person / contact</label>
+        <Field label="Person / contact">
           <input className={inputCls} value={personName} onChange={e => setPersonName(e.target.value)} placeholder="e.g. Ravi, Mom, Colleague" maxLength={100} />
-        </div>
+        </Field>
 
-        <div>
-          <label className={labelCls}>{direction === 'SENT' ? 'Sends' : 'Receipts'} on this tab</label>
+        <div role="group" aria-label={`${direction === 'SENT' ? 'Sends' : 'Receipts'} on this tab`}>
+          <span className={labelCls}>{direction === 'SENT' ? 'Sends' : 'Receipts'} on this tab</span>
           {legs.length === 0 ? (
             <p className="text-xs text-gray-400">None yet. Pick transactions or add an amount below.</p>
           ) : (
@@ -446,12 +448,12 @@ function AddSettlementModal({ onClose, onSaved }: { onClose: () => void; onSaved
                     <div className="flex items-center gap-2">
                       <span className="flex-1 text-sm text-gray-800 dark:text-gray-200 truncate">{l.transactionId ? '🔗 ' : '✏️ '}{l.label}</span>
                       <input
-                        type="number" min="0.01" step="0.01" value={l.amountStr}
+                        type="number" min="0.01" step="0.01" {...amountInputProps} value={l.amountStr}
                         onChange={e => setLegs(p => p.map(x => x.key === l.key ? { ...x, amountStr: e.target.value } : x))}
                         className="w-28 text-right border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-lg px-2 py-1 text-sm"
                         aria-label={`Amount for ${l.label}`}
                       />
-                      <button type="button" onClick={() => setLegs(p => p.filter(x => x.key !== l.key))} className="text-rose-500 font-bold" aria-label="Remove">✕</button>
+                      <button type="button" onClick={() => setLegs(p => p.filter(x => x.key !== l.key))} className="text-rose-500 font-bold" aria-label={`Remove ${l.label}`}>✕</button>
                     </div>
                     {rest > 0 && (
                       <p className="text-[11px] text-amber-600 mt-0.5">✂️ of {formatINR(l.fullAmount!)} · {formatINR(rest)} stays your {direction === 'SENT' ? 'expense' : 'income'}</p>
@@ -491,14 +493,13 @@ function AddSettlementModal({ onClose, onSaved }: { onClose: () => void; onSaved
         </div>
 
         <div className="flex gap-2">
-          <input type="number" min="0.01" step="0.01" className={inputCls} placeholder="Or type an amount (₹)" value={manual} onChange={e => setManual(e.target.value)} />
+          <input type="number" min="0.01" step="0.01" {...amountInputProps} aria-label="Amount to add (₹)" className={inputCls} placeholder="Or type an amount (₹)" value={manual} onChange={e => setManual(e.target.value)} />
           <button type="button" onClick={addManual} className={ghostBtn}>Add</button>
         </div>
 
-        <div>
-          <label className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+        <Field label={<>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
           <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Shared dinner, lent for petrol…" maxLength={300} />
-        </div>
+        </Field>
 
         {error && <p className="text-xs text-rose-500">{error}</p>}
         <div className="flex gap-3">
@@ -564,11 +565,12 @@ function LegModal({ item, kind, onClose, onSaved }: {
         ? `Money coming back from ${item.personName}. Link the real transaction so it stays out of your income/expense.`
         : `Another transfer with ${item.personName}. It joins this tab and is excluded from expense.`}
       onClose={onClose}
+      dirty={!saving && (!!amount || !!linkedId || date !== todayISO())}
     >
       <form onSubmit={submit} className="space-y-4">
         <div>
-          <label className={labelCls}>Amount on this tab (₹)</label>
-          <input type="number" min="0.01" step="0.01" autoFocus className={inputCls} value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" />
+          <label htmlFor="leg-amount" className={labelCls}>Amount on this tab (₹)</label>
+          <input id="leg-amount" type="number" min="0.01" step="0.01" autoFocus {...amountInputProps} className={inputCls} value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" />
           {linked && <p className="text-xs text-gray-500 mt-1">Transaction is {formatINR(linked.amount)}. Lower this if only part of it is theirs.</p>}
           {remainder > 0 && (
             <p className="text-xs text-amber-600 mt-1">
@@ -576,14 +578,13 @@ function LegModal({ item, kind, onClose, onSaved }: {
             </p>
           )}
         </div>
-        <div>
-          <label className={labelCls}>Date</label>
+        <Field label="Date">
           <input type="date" className={inputCls} value={date} max={todayISO()} onChange={e => setDate(e.target.value)} />
-        </div>
-        <div>
-          <label className={labelCls}>Link to transaction <span className="text-gray-300">(optional)</span></label>
+        </Field>
+        <div role="group" aria-label="Link to transaction">
+          <span className={labelCls}>Link to transaction <span className="text-gray-300 dark:text-gray-500">(optional)</span></span>
           {linked ? (
-            <button type="button" onClick={() => setLinkedId(null)} className="w-full flex justify-between rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/10 px-3 py-2.5 text-sm text-indigo-700 dark:text-indigo-200">
+            <button type="button" onClick={() => setLinkedId(null)} aria-label={`Unlink ${linked.merchant}`} className="w-full flex justify-between rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/10 px-3 py-2.5 text-sm text-indigo-700 dark:text-indigo-200">
               <span className="truncate">🔗 {linked.merchant} · {formatINR(linked.amount)}</span><span>✕</span>
             </button>
           ) : (
@@ -597,7 +598,7 @@ function LegModal({ item, kind, onClose, onSaved }: {
                 <p className="text-xs text-gray-400 p-3">No {wanted.toLowerCase()} transactions found.</p>
               ) : txs.slice(0, 15).map(tx => (
                 <button key={tx.id} type="button"
-                  onClick={() => { setLinkedId(tx.id); setAmount(String(tx.amount)); setDate(tx.date.slice(0, 10)); setShowPicker(false); }}
+                  onClick={() => { setLinkedId(tx.id); setAmount(String(tx.amount)); setDate(todayISO(new Date(tx.date))); setShowPicker(false); }}
                   className="w-full flex justify-between gap-3 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700 border-b last:border-0 border-gray-100 dark:border-white/5">
                   <span className="min-w-0">
                     <span className="block text-sm text-gray-900 dark:text-white truncate">{tx.merchant}</span>

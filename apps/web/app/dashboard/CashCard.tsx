@@ -5,6 +5,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
 import { useDashboard, useInvalidateDashboard } from '@/lib/useDashboard';
+import { amountInputProps, formatINR, todayISO } from '@/components/ui';
 
 type Mode = 'idle' | 'add' | 'spend';
 
@@ -19,19 +20,10 @@ const SOURCE_OPTIONS_OUT = [
   { value: 'DEPOSITED', label: 'Deposited to Bank', icon: '🏦' },
 ];
 
-function formatINR(n: number) {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency', currency: 'INR', maximumFractionDigits: 0,
-  }).format(n);
-}
-
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export default function CashCard() {
   const { getToken } = useAuth();
-  const { data, isLoading } = useDashboard();
+  const { data, isLoading, error: loadError, refetch } = useDashboard();
   const invalidate = useInvalidateDashboard();
   const queryClient = useQueryClient();
   const cashData = data?.cash;
@@ -40,7 +32,8 @@ export default function CashCard() {
   const [amount, setAmount] = useState('');
   const [source, setSource] = useState('');
   const [note, setNote] = useState('');
-  const [date, setDate] = useState(todayISO);
+  // Local day (not UTC — just after midnight in India, UTC is still yesterday).
+  const [date, setDate] = useState(() => todayISO());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -92,18 +85,20 @@ export default function CashCard() {
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <span className="text-2xl">💵</span>
+          <span className="text-2xl" aria-hidden>💵</span>
           <span className="text-sm text-white/80 font-medium">Cash in Hand</span>
         </div>
         {mode === 'idle' && (
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={() => openMode('add')}
               className="text-xs bg-white/20 hover:bg-white/30 rounded-full px-3 py-1 font-semibold transition-colors"
             >
               + Add
             </button>
             <button
+              type="button"
               onClick={() => openMode('spend')}
               className="text-xs bg-white/20 hover:bg-white/30 rounded-full px-3 py-1 font-semibold transition-colors"
             >
@@ -116,6 +111,13 @@ export default function CashCard() {
       {/* Balance */}
       {isLoading ? (
         <div className="h-9 bg-white/20 rounded-xl animate-pulse w-32" />
+      ) : loadError && !cashData ? (
+        <div role="alert" className="flex items-center gap-3 text-sm">
+          <span className="text-white/90">Couldn’t load your cash.</span>
+          <button type="button" onClick={() => refetch()} className="rounded-full bg-white/20 hover:bg-white/30 px-3 py-1 text-xs font-semibold">
+            Try again
+          </button>
+        </div>
       ) : (
         <div className="text-3xl font-bold tracking-tight">
           {formatINR(cashData?.balance ?? 0)}
@@ -134,11 +136,12 @@ export default function CashCard() {
       {mode !== 'idle' && (
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
           {/* Source chips */}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" role="group" aria-label={mode === 'add' ? 'Where the cash came from' : 'What the cash was for'}>
             {sourceOptions.map(opt => (
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={source === opt.value}
                 onClick={() => setSource(opt.value)}
                 className={`flex items-center gap-1 text-xs px-3 py-1.5 rounded-full font-medium border transition-colors ${
                   source === opt.value
@@ -154,6 +157,8 @@ export default function CashCard() {
           {/* Amount + Date row */}
           <div className="flex gap-2">
             <input
+              {...amountInputProps}
+              aria-label="Amount (₹)"
               type="number"
               min="1"
               step="1"
@@ -165,6 +170,7 @@ export default function CashCard() {
             />
             <input
               type="date"
+              aria-label="Date"
               value={date}
               onChange={e => setDate(e.target.value)}
               max={todayISO()}
@@ -177,6 +183,7 @@ export default function CashCard() {
           <input
             type="text"
             placeholder="Note (optional)"
+            aria-label="Note (optional)"
             value={note}
             onChange={e => setNote(e.target.value)}
             maxLength={300}

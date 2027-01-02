@@ -29,12 +29,12 @@ const mockUseQueryClient = useQueryClient as jest.MockedFunction<typeof useQuery
 
 function mockQueryClient() {
   const qc = { invalidateQueries: jest.fn() };
-  mockUseQueryClient.mockReturnValue(qc as any);
+  mockUseQueryClient.mockReturnValue(qc as never);
   return qc;
 }
 
 function mockLoading() {
-  mockUseQuery.mockReturnValue({ isLoading: true, data: undefined } as any);
+  mockUseQuery.mockReturnValue({ isLoading: true, data: undefined } as never);
 }
 
 function mockBalance(balance: number, totalIn = balance, totalOut = 0) {
@@ -42,7 +42,7 @@ function mockBalance(balance: number, totalIn = balance, totalOut = 0) {
   mockUseQuery.mockReturnValue({
     isLoading: false,
     data: { cash: { balance, totalIn, totalOut } },
-  } as any);
+  } as never);
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -181,6 +181,38 @@ describe('CashCard', () => {
       await waitFor(() => {
         expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['dashboard'] });
       });
+    });
+  });
+
+  // ─── Dates ───────────────────────────────────────────────────────────────
+
+  describe('default date', () => {
+    afterEach(() => { jest.useRealTimers(); });
+
+    it('is the local day just after midnight in India (not the UTC day, which is still yesterday)', () => {
+      jest.useFakeTimers({ now: new Date('2027-01-01T19:00:00Z') }); // 00:30 IST on 2 Jan
+      mockBalance(1000);
+      render(<CashCard />);
+      fireEvent.click(screen.getByText('+ Add'));
+      expect(screen.getByLabelText('Date')).toHaveValue('2027-01-02');
+      expect(screen.getByLabelText('Date')).toHaveAttribute('max', '2027-01-02');
+    });
+
+    it('the amount field brings up the number keypad', () => {
+      mockBalance(1000);
+      render(<CashCard />);
+      fireEvent.click(screen.getByText('+ Add'));
+      expect(screen.getByLabelText('Amount (₹)')).toHaveAttribute('inputmode', 'decimal');
+    });
+  });
+
+  describe('error state', () => {
+    it('offers Try again when the dashboard fails to load', () => {
+      const refetch = jest.fn();
+      mockUseQuery.mockReturnValue({ isLoading: false, data: undefined, error: new Error('x'), refetch } as never);
+      render(<CashCard />);
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(refetch).toHaveBeenCalled();
     });
   });
 });

@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import ReportView from './ReportView';
 import AppNav from '@/components/AppNav';
 
+export const metadata = { title: 'Reports' };
+
 export default async function ReportsPage() {
   const { userId } = await auth();
   if (!userId) redirect('/sign-in');

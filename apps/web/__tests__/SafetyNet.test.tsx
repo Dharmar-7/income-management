@@ -179,8 +179,12 @@ describe('Safety Net page', () => {
   it('shows a retry when the numbers fail to load', async () => {
     mockApi.mockRejectedValue(new Error('down'));
     wrap(<SafetyNetManager />);
-    expect(await screen.findByText('Couldn’t load your numbers.')).toBeInTheDocument();
-    expect(runway()).toHaveTextContent('—');
+    expect(await screen.findByText('Couldn’t load your numbers')).toBeInTheDocument();
+    // No fake "0 months" runway while the numbers are missing.
+    expect(screen.queryByTestId('runway-months')).not.toBeInTheDocument();
+    mockApi.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(mockApi).toHaveBeenCalled());
   });
 });
 

@@ -1,10 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { LoadError, todayISO } from '@/components/ui';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -20,7 +22,7 @@ interface MonthlyReport {
     netSavings: number;
     transactionCount: number;
   };
-  topCategories: { category: { name: string; icon: string }; total: number; count: number }[];
+  topCategories: { category: { id?: string; name: string; icon: string }; total: number; count: number }[];
   topMerchants: { merchant: string; total: number; count: number }[];
   categoryDeltas: {
     category: { name: string; icon: string };
@@ -74,6 +76,24 @@ export function latestCycle(startDay: number, now = new Date()) {
     if (m > 12) { m = 1; y += 1; }
   }
   return { m, y };
+}
+
+// The report month's date range as YYYY-MM-DD (inclusive), following the same
+// pay-cycle rule as the server, so "see these transactions" shows the same days.
+export function cycleRange(year: number, month: number, startDay = 1) {
+  const d = Math.min(Math.max(startDay || 1, 1), 28);
+  let start: Date; let end: Date;
+  if (d === 1) { start = new Date(year, month - 1, 1); end = new Date(year, month, 0); }
+  else if (d > 15) { start = new Date(year, month - 2, d); end = new Date(year, month - 1, d - 1); }
+  else { start = new Date(year, month - 1, d); end = new Date(year, month, d - 1); }
+  return { from: todayISO(start), to: todayISO(end) };
+}
+
+// Link to the Transactions list filtered to one category for the report month.
+export function categoryTxHref(categoryId: string, year: number, month: number, startDay = 1) {
+  const { from, to } = cycleRange(year, month, startDay);
+  const q = new URLSearchParams({ categoryId, type: 'DEBIT', period: 'custom', from, to });
+  return `/transactions?${q}`;
 }
 
 // The plain-text summary shared from "↗ Share report" (same as the phone's).
@@ -148,7 +168,7 @@ export default function ReportView() {
       const token = await getToken();
       await downloadCsv(token!, month, year);
     } catch {
-      alert('Export failed. Please try again.');
+      toast.show('Export failed. Please try again.', { type: 'error' });
     } finally {
       setDownloading(false);
     }
@@ -283,6 +303,8 @@ export default function ReportView() {
             </div>
           ))}
         </div>
+      ) : monthlyQuery.isError && !r ? (
+        <LoadError what={`the ${FULL_MONTHS[month]} report`} onRetry={() => monthlyQuery.refetch()} />
       ) : r ? (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -321,23 +343,38 @@ export default function ReportView() {
               <p className="text-sm text-gray-400 dark:text-gray-500">No expense data for this month.</p>
             ) : (
               <div className="space-y-4">
-                {r.topCategories.map((item, i) => (
-                  <div key={i}>
-                    <div className="flex justify-between text-sm mb-1">
-                      <span className="text-gray-700 dark:text-gray-200">
-                        {item.category.icon} {item.category.name}
-                        <span className="text-gray-400 dark:text-gray-500 ml-1 text-xs">({item.count}×)</span>
-                      </span>
-                      <span className="font-medium text-gray-900 dark:text-white">{formatINR(item.total)}</span>
-                    </div>
-                    <div className="h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${(item.total / maxCategoryTotal) * 100}%`, backgroundColor: BAR_COLORS[i % BAR_COLORS.length] }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                {r.topCategories.map((item, i) => {
+                  const body = (
+                    <>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-gray-700 dark:text-gray-200">
+                          {item.category.icon} {item.category.name}
+                          <span className="text-gray-400 dark:text-gray-500 ml-1 text-xs">({item.count}×)</span>
+                        </span>
+                        <span className="font-medium text-gray-900 dark:text-white">
+                          {formatINR(item.total)}
+                          {item.category.id && <span aria-hidden className="ml-1 text-gray-300 dark:text-gray-600 group-hover:text-indigo-500">›</span>}
+                        </span>
+                      </div>
+                      <div className="h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${(item.total / maxCategoryTotal) * 100}%`, backgroundColor: BAR_COLORS[i % BAR_COLORS.length] }}
+                        />
+                      </div>
+                    </>
+                  );
+                  return item.category.id ? (
+                    <Link
+                      key={i}
+                      href={categoryTxHref(item.category.id, year, month, r.period?.startDay ?? 1)}
+                      className="group block rounded-lg -mx-2 px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                      title={`See ${item.category.name} transactions for ${FULL_MONTHS[month]} ${year}`}
+                    >
+                      {body}
+                    </Link>
+                  ) : <div key={i}>{body}</div>;
+                })}
               </div>
             )}
           </div>
@@ -402,6 +439,8 @@ export default function ReportView() {
 
         {annualQuery.isLoading ? (
           <div className="h-32 bg-gray-100 dark:bg-gray-700 animate-pulse rounded-xl" />
+        ) : annualQuery.isError && !a ? (
+          <LoadError what={`the ${year} overview`} onRetry={() => annualQuery.refetch()} />
         ) : a ? (
           <>
             {/* Mini bar chart — income + expenses side-by-side per month */}

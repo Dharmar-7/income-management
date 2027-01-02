@@ -403,16 +403,29 @@ describe('Calendar row delete', () => {
     daysUntil: 7, isToday: false, turning: 67,
   };
 
-  it('deletes an occasion from its row after confirming', async () => {
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('deletes an occasion from its row with Undo; the server delete waits for the window', async () => {
+    jest.useFakeTimers();
     route({ '/calendar': [], '/events': [amma], 'DELETE /events/e1': {} });
     wrap(<CalendarManager />);
     fireEvent.click(await screen.findByLabelText('Delete Amma’s birthday'));
-    const dialog = screen.getByRole('dialog', { name: /Delete occasion/ });
-    expect(within(dialog).getByText(/Delete "Amma’s birthday"\? This cannot be undone./)).toBeInTheDocument();
+    expect(screen.queryByText('Amma’s birthday')).not.toBeInTheDocument();
+    expect(screen.getByText('Deleted “Amma’s birthday”')).toBeInTheDocument();
     expect(callsTo('DELETE', '/events/e1')).toHaveLength(0);
-    fireEvent.click(within(dialog).getByText('Delete'));
+    await act(async () => { jest.advanceTimersByTime(6000); });
     await waitFor(() => expect(callsTo('DELETE', '/events/e1')).toHaveLength(1));
-    expect(await screen.findByText('Deleted “Amma’s birthday”')).toBeInTheDocument();
+  });
+
+  it('Undo brings the occasion back and nothing is deleted', async () => {
+    jest.useFakeTimers();
+    route({ '/calendar': [], '/events': [amma], 'DELETE /events/e1': {} });
+    wrap(<CalendarManager />);
+    fireEvent.click(await screen.findByLabelText('Delete Amma’s birthday'));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByText('Amma’s birthday')).toBeInTheDocument();
+    await act(async () => { jest.advanceTimersByTime(20000); });
+    expect(callsTo('DELETE', '/events/e1')).toHaveLength(0);
   });
 
   it('clicking the row itself still opens the editor', async () => {

@@ -99,10 +99,81 @@ describe('Habits page', () => {
   });
 
   it('offers starter habits when there are none', async () => {
-    route({ '/habits': board([]), 'POST /habits/seed-defaults': {} });
+    route({ '/habits/archived': [], '/habits': board([]), 'POST /habits/seed-defaults': {} });
     wrap(<HabitsManager />);
     fireEvent.click(await screen.findByText('✨ Add starter habits'));
     expect(await screen.findByText('Starter habits added')).toBeInTheDocument();
+  });
+
+  it('archives a habit from its edit dialog, with Undo, keeping its history', async () => {
+    let archivedNow = false;
+    route({
+      'PATCH /habits/h1': (init?: RequestInit) => { archivedNow = JSON.parse(String(init!.body)).isArchived; return {}; },
+      '/habits': () => board(archivedNow ? [habit('h2', 'Walk')] : [habit('h1', 'Read'), habit('h2', 'Walk')]),
+    });
+    wrap(<HabitsManager />);
+    fireEvent.click((await screen.findAllByTitle('Edit habit'))[0]);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Archive hides it and keeps its history. Delete removes it for good.')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '🗄️ Archive' }));
+
+    expect(await screen.findByText('Archived “Read” — its history is kept')).toBeInTheDocument();
+    expect(bodyOf('PATCH', '/habits/h1')).toEqual({ isArchived: true });
+    await waitFor(() => expect(screen.queryByTitle('Edit habit', { exact: true })).toBeInTheDocument());
+    expect(screen.queryByText('Read')).not.toBeInTheDocument();
+    // Nothing was deleted.
+    expect(mockApi.mock.calls.some(([, , i]) => i?.method === 'DELETE')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(bodyOf('PATCH', '/habits/h1', 1)).toEqual({ isArchived: false }));
+    expect(await screen.findAllByText('Read')).not.toHaveLength(0);
+  });
+
+  it('lists archived habits with their history, and restores one', async () => {
+    let restored = false;
+    route({
+      '/habits/archived': () => (restored ? [] : [{
+        id: 'h9', name: 'Old run', icon: '🏃', color: 'green', archivedAt: '2026-12-30T10:00:00Z', totalCheckins: 42, longestStreak: 11,
+      }]),
+      'PATCH /habits/h9': () => { restored = true; return {}; },
+      '/habits': board([habit('h1', 'Read')]),
+    });
+    wrap(<HabitsManager />);
+    const toggle = await screen.findByRole('button', { name: /Archived habits/ });
+    // Not fetched until opened.
+    expect(mockApi.mock.calls.some(([p]) => String(p).startsWith('/habits/archived'))).toBe(false);
+    fireEvent.click(toggle);
+    const row = await screen.findByTestId('archived-habit');
+    expect(row).toHaveTextContent('Old run');
+    expect(row).toHaveTextContent('42 check-ins · best 11 · archived 30 Dec 2026');
+    fireEvent.click(within(row).getByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText('Restored “Old run”')).toBeInTheDocument();
+    expect(bodyOf('PATCH', '/habits/h9')).toEqual({ isArchived: false });
+    expect(await screen.findByText(/Nothing archived/)).toBeInTheDocument();
+  });
+
+  it('deleting an archived habit asks first and warns it is for good', async () => {
+    route({
+      '/habits/archived': [{ id: 'h9', name: 'Old run', icon: '🏃', color: 'green', archivedAt: '2026-12-30T10:00:00Z', totalCheckins: 3, longestStreak: 2 }],
+      'DELETE /habits/h9': {},
+      '/habits': board([habit('h1', 'Read')]),
+    });
+    wrap(<HabitsManager />);
+    fireEvent.click(await screen.findByRole('button', { name: /Archived habits/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Old run for good' }));
+    expect(screen.getByText(/for good\? This cannot be undone/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockApi.mock.calls.some(([p, , i]) => p === '/habits/h9' && i?.method === 'DELETE')).toBe(true));
+  });
+
+  it('when every habit is archived, says so instead of offering starter habits', async () => {
+    route({
+      '/habits/archived': [{ id: 'h9', name: 'Old run', icon: '🏃', color: 'green', archivedAt: '2026-12-30T10:00:00Z', totalCheckins: 3, longestStreak: 2 }],
+      '/habits': board([]),
+    });
+    wrap(<HabitsManager />);
+    expect(await screen.findByText('All your habits are archived')).toBeInTheDocument();
+    expect(screen.queryByText('✨ Add starter habits')).not.toBeInTheDocument();
   });
 
   it('creates a habit with the chosen days', async () => {

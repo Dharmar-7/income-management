@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import TransactionDetail from './TransactionDetail';
 import AppNav from '@/components/AppNav';
 
+export const metadata = { title: 'Transaction' };
+
 export default async function TransactionDetailPage({
   params,
 }: {

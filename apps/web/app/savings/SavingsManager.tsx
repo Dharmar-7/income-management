@@ -10,6 +10,10 @@ import TransactionLinkField from './TransactionLinkField';
 import SavingModal from './SavingModal';
 import GoalsSection from './GoalsSection';
 import { typeLabel, type Platform, type Saving } from './savingsTypes';
+import { useUndoDelete } from '@/lib/useUndoDelete';
+import {
+  amountInputProps, ConfirmDialog, type ConfirmData, Field, ghostBtn, inputCls, LoadError, Modal, primaryBtn, SlowSaveHint,
+} from '@/components/ui';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -37,7 +41,7 @@ function formatDate(d: string) {
 
 // ─── Add Platform Modal ─────────────────────────────────────────────────────────
 
-function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (linked: boolean) => void }) {
+function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (name: string, linked: boolean) => void }) {
   const { getToken } = useAuth();
   const [name, setName] = useState('');
   const [totalAdded, setTotalAdded] = useState('');
@@ -45,10 +49,11 @@ function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSucce
   const [linkedTx, setLinkedTx] = useState<PickerTx | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const dirty = !loading && (!!name.trim() || !!totalAdded || !!note.trim() || !!linkedTx);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name || !totalAdded) return;
+    if (!name.trim() || !totalAdded) { setError('Platform name and amount are required.'); return; }
     const amount = parseFloat(totalAdded);
     if (isNaN(amount) || amount <= 0) {
       setError('Enter a valid positive amount.');
@@ -67,89 +72,82 @@ function AddPlatformModal({ onClose, onSuccess }: { onClose: () => void; onSucce
           transactionId: linkedTx?.id, // the bank→wallet transfer → INVESTMENT
         }),
       });
-      onSuccess(!!linkedTx);
+      onSuccess(name.trim(), !!linkedTx);
       onClose();
     } catch (err) {
-      setError((err as Error)?.message ?? 'Failed to add platform.');
+      setError((err as Error)?.message || 'Failed to add platform.');
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }} onClick={onClose}>
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Add Investment Platform</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl">✕</button>
-        </div>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
-          A platform is your in-app wallet (e.g. Groww, Zerodha). Add the total amount you transferred into it.
-        </p>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Platform Name</label>
-            <input
-              type="text"
-              placeholder="e.g. Groww, Zerodha, Post Office"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              required
-              maxLength={100}
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Total Transferred In (₹)</label>
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              placeholder="e.g. 5000"
-              value={totalAdded}
-              onChange={e => setTotalAdded(e.target.value)}
-              required
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Note <span className="text-gray-300">(optional)</span></label>
-            <input
-              type="text"
-              placeholder="e.g. Primary brokerage account"
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              maxLength={300}
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-          <TransactionLinkField
-            label="Link bank transfer (optional)"
-            value={linkedTx}
-            onChange={setLinkedTx}
-            suggestAmount={parseFloat(totalAdded) || undefined}
-            pickerTitle="Link the bank transfer"
-            pickerSubtitle="Money you moved from your bank into this wallet"
-            helpText="Pick the bank debit that funded this — it'll count as an investment, not an expense."
+    <Modal
+      title="Add Investment Platform"
+      subtitle="A platform is your in-app wallet (e.g. Groww, Zerodha). Add the total amount you transferred into it."
+      onClose={onClose}
+      dirty={dirty}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Platform Name">
+          <input
+            type="text"
+            placeholder="e.g. Groww, Zerodha, Post Office"
+            value={name}
+            onChange={e => setName(e.target.value)}
+            required
+            maxLength={100}
+            className={inputCls}
           />
-          {error && <p className="text-xs text-rose-500">{error}</p>}
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 dark:border-gray-600 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700">
-              Cancel
-            </button>
-            <button type="submit" disabled={loading} className="flex-1 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50">
-              {loading ? 'Adding…' : 'Add Platform'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </Field>
+        <Field label="Total Transferred In (₹)">
+          <input
+            type="number"
+            min="0.01"
+            step="0.01"
+            placeholder="e.g. 5000"
+            value={totalAdded}
+            onChange={e => setTotalAdded(e.target.value)}
+            required
+            {...amountInputProps}
+            className={inputCls}
+          />
+        </Field>
+        <Field label={<>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
+          <input
+            type="text"
+            placeholder="e.g. Primary brokerage account"
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            maxLength={300}
+            className={inputCls}
+          />
+        </Field>
+        <TransactionLinkField
+          label="Link bank transfer (optional)"
+          value={linkedTx}
+          onChange={setLinkedTx}
+          suggestAmount={parseFloat(totalAdded) || undefined}
+          pickerTitle="Link the bank transfer"
+          pickerSubtitle="Money you moved from your bank into this wallet"
+          helpText="Pick the bank debit that funded this — it'll count as an investment, not an expense."
+        />
+        {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
+        <div className="flex gap-3 pt-1">
+          <button type="button" onClick={onClose} className={`flex-1 ${ghostBtn}`}>Cancel</button>
+          <button type="submit" disabled={loading} className={`flex-1 ${primaryBtn}`}>
+            {loading ? 'Adding…' : 'Add Platform'}
+          </button>
+        </div>
+        {loading && <SlowSaveHint />}
+      </form>
+    </Modal>
   );
 }
 
 // ─── Top Up Platform Modal ──────────────────────────────────────────────────────
 
-function TopUpPlatformModal({ platform, onClose, onSuccess }: { platform: Platform; onClose: () => void; onSuccess: () => void }) {
+function TopUpPlatformModal({ platform, onClose, onSuccess }: { platform: Platform; onClose: () => void; onSuccess: (added: number) => void }) {
   const { getToken } = useAuth();
   const [addAmount, setAddAmount] = useState('');
   const [loading, setLoading] = useState(false);
@@ -157,59 +155,52 @@ function TopUpPlatformModal({ platform, onClose, onSuccess }: { platform: Platfo
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!addAmount) return;
+    const add = parseFloat(addAmount);
+    if (!addAmount || isNaN(add) || add <= 0) { setError('Enter a valid positive amount.'); return; }
     setLoading(true);
     setError('');
     try {
       const token = await getToken();
-      const newTotal = platform.totalAdded + parseFloat(addAmount);
+      const newTotal = platform.totalAdded + add;
       await apiFetch(`/savings/platforms/${platform.id}`, token!, {
         method: 'PATCH',
         body: JSON.stringify({ totalAdded: newTotal }),
       });
-      onSuccess();
+      onSuccess(add);
       onClose();
     } catch (err) {
-      setError((err as Error)?.message ?? 'Failed to top up.');
+      setError((err as Error)?.message || 'Failed to top up.');
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }} onClick={onClose}>
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Top Up {platform.name}</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl">✕</button>
+    <Modal title={`Top Up ${platform.name}`} onClose={onClose} dirty={!loading && !!addAmount}>
+      <p className="text-sm text-gray-500 dark:text-gray-400">Current balance: <span className="font-semibold text-gray-900 dark:text-white">{formatINR(platform.balance)}</span></p>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Add Amount (₹)">
+          <input
+            type="number"
+            min="1"
+            step="0.01"
+            placeholder="e.g. 2000"
+            value={addAmount}
+            onChange={e => setAddAmount(e.target.value)}
+            required
+            {...amountInputProps}
+            className={inputCls}
+          />
+        </Field>
+        {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
+        <div className="flex gap-3 pt-1">
+          <button type="button" onClick={onClose} className={`flex-1 ${ghostBtn}`}>Cancel</button>
+          <button type="submit" disabled={loading} className={`flex-1 ${primaryBtn}`}>
+            {loading ? 'Adding…' : 'Add Funds'}
+          </button>
         </div>
-        <p className="text-sm text-gray-500 dark:text-gray-400">Current balance: <span className="font-semibold text-gray-900 dark:text-white">{formatINR(platform.balance)}</span></p>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">Add Amount (₹)</label>
-            <input
-              type="number"
-              min="1"
-              step="0.01"
-              placeholder="e.g. 2000"
-              value={addAmount}
-              onChange={e => setAddAmount(e.target.value)}
-              required
-              className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-violet-400"
-            />
-          </div>
-          {error && <p className="text-xs text-rose-500">{error}</p>}
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 dark:border-gray-600 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700">
-              Cancel
-            </button>
-            <button type="submit" disabled={loading} className="flex-1 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50">
-              {loading ? '…' : 'Add Funds'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -226,8 +217,7 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
   const [topUpPlatform, setTopUpPlatform] = useState<Platform | null>(null);
   const [showAddSaving, setShowAddSaving] = useState(false);
   const [editSaving, setEditSaving] = useState<Saving | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deletingPlatformId, setDeletingPlatformId] = useState<string | null>(null);
+  const [confirmData, setConfirmData] = useState<ConfirmData | null>(null);
   const [sipPickerSaving, setSipPickerSaving] = useState<Saving | null>(null);
   const [contributingId, setContributingId] = useState<string | null>(null);
 
@@ -275,48 +265,52 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
     },
   });
 
-  const { data: platforms = [] } = useQuery({
+  const platformsQ = useQuery({
     queryKey: ['savings-platforms'],
     queryFn: async () => {
       const token = await getToken();
       return apiFetch<Platform[]>('/savings/platforms', token!);
     },
   });
+  const platforms = platformsQ.data ?? [];
 
-  const { data: savings = [], isLoading: savingsLoading } = useQuery({
+  const savingsQ = useQuery({
     queryKey: ['savings-list'],
     queryFn: async () => {
       const token = await getToken();
       return apiFetch<Saving[]>('/savings', token!);
     },
   });
+  const savingsLoading = savingsQ.isLoading;
 
-  async function deleteSaving(id: string) {
-    if (!confirm('Delete this investment? This cannot be undone.')) return;
-    setDeletingId(id);
-    try {
-      const token = await getToken();
-      await apiFetch(`/savings/${id}`, token!, { method: 'DELETE' });
-      invalidate();
-    } catch {
-      alert('Failed to delete.');
-    } finally {
-      setDeletingId(null);
-    }
+  // Deleting an investment: hidden at once, sent when the Undo window closes.
+  const undo = useUndoDelete<Saving>({
+    commit: async s => apiFetch(`/savings/${s.id}`, (await getToken())!, { method: 'DELETE' }),
+    label: s => s.name,
+    onDone: () => { invalidate(); return queryClient.invalidateQueries({ queryKey: ['savings-list'] }); },
+  });
+  const savings = (savingsQ.data ?? []).filter(s => !undo.isHidden(s.id));
+
+  function deleteSaving(s: Saving) {
+    undo.remove(s);
   }
 
-  async function deletePlatform(id: string, name: string) {
-    if (!confirm(`Delete "${name}" and all its investments? This cannot be undone.`)) return;
-    setDeletingPlatformId(id);
-    try {
-      const token = await getToken();
-      await apiFetch(`/savings/platforms/${id}`, token!, { method: 'DELETE' });
-      invalidate();
-    } catch {
-      alert('Failed to delete platform.');
-    } finally {
-      setDeletingPlatformId(null);
-    }
+  // A platform takes all its investments with it, so it asks first.
+  function deletePlatform(p: Platform) {
+    setConfirmData({
+      title: 'Delete platform', icon: '🗑️', confirmLabel: 'Delete', destructive: true,
+      message: `Delete "${p.name}" and all its investments? This cannot be undone.`,
+      onConfirm: async () => {
+        try {
+          const token = await getToken();
+          await apiFetch(`/savings/platforms/${p.id}`, token!, { method: 'DELETE' });
+          invalidate();
+          toast.show(`Deleted “${p.name}”`, { type: 'success' });
+        } catch (err) {
+          toast.show(`Couldn’t delete “${p.name}”${(err as Error)?.message ? `: ${(err as Error).message}` : ''}`, { type: 'error' });
+        }
+      },
+    });
   }
 
   const isGain = (summary?.totalGainLoss ?? 0) >= 0;
@@ -325,10 +319,17 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
     <>
       {/* Modals */}
       {showAddPlatform && (
-        <AddPlatformModal onClose={() => setShowAddPlatform(false)} onSuccess={linked => invalidate(linked)} />
+        <AddPlatformModal
+          onClose={() => setShowAddPlatform(false)}
+          onSuccess={(name, linked) => { invalidate(linked); toast.show(`Added “${name}”`, { type: 'success' }); }}
+        />
       )}
       {topUpPlatform && (
-        <TopUpPlatformModal platform={topUpPlatform} onClose={() => setTopUpPlatform(null)} onSuccess={() => invalidate()} />
+        <TopUpPlatformModal
+          platform={topUpPlatform}
+          onClose={() => setTopUpPlatform(null)}
+          onSuccess={added => { invalidate(); toast.show(`Added ${formatINR(added)} to ${topUpPlatform.name}`, { type: 'success' }); }}
+        />
       )}
       {showAddSaving && (
         <SavingModal platforms={platforms} onClose={() => setShowAddSaving(false)} onSuccess={linked => invalidate(linked)} />
@@ -350,6 +351,7 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
           }}
         />
       )}
+      {confirmData && <ConfirmDialog data={confirmData} onClose={() => setConfirmData(null)} />}
 
       <div className="space-y-8">
 
@@ -397,7 +399,13 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
             </button>
           </div>
 
-          {platforms.length === 0 ? (
+          {platformsQ.isError && !platformsQ.data ? (
+            <LoadError what="your platforms" onRetry={() => platformsQ.refetch()} />
+          ) : platformsQ.isLoading ? (
+            <div role="status" aria-label="Loading platforms" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[1, 2, 3].map(i => <div key={i} className="h-32 bg-gray-100 dark:bg-gray-700 rounded-2xl animate-pulse" />)}
+            </div>
+          ) : platforms.length === 0 ? (
             <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-8 text-center text-sm text-gray-400 dark:text-gray-500">
               No platforms yet. Add one to start tracking your in-app wallet balance.
             </div>
@@ -410,21 +418,23 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
                       <p className="font-semibold text-gray-900 dark:text-white">{p.name}</p>
                       {p.note && <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{p.note}</p>}
                     </div>
-                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {/* Always shown on touch screens; on desktop on hover or keyboard focus. */}
+                    <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         onClick={() => setTopUpPlatform(p)}
+                        aria-label={`Top up ${p.name}`}
                         className="text-xs text-violet-500 hover:text-violet-700 px-2 py-1 rounded-lg hover:bg-violet-50 dark:hover:bg-violet-900/30"
                         title="Add more funds"
                       >
                         + Top Up
                       </button>
                       <button
-                        onClick={() => deletePlatform(p.id, p.name)}
-                        disabled={deletingPlatformId === p.id}
-                        className="text-gray-300 dark:text-gray-600 hover:text-rose-400 px-2 py-1 text-lg"
+                        onClick={() => deletePlatform(p)}
+                        aria-label={`Delete ${p.name}`}
+                        className="text-gray-400 dark:text-gray-500 hover:text-rose-400 px-2 py-1 text-lg"
                         title="Delete platform"
                       >
-                        {deletingPlatformId === p.id ? '…' : '🗑️'}
+                        🗑️
                       </button>
                     </div>
                   </div>
@@ -462,8 +472,10 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
             </button>
           </div>
 
-          {savingsLoading ? (
-            <div className="space-y-3">
+          {savingsQ.isError && !savingsQ.data ? (
+            <LoadError what="your investments" onRetry={() => savingsQ.refetch()} />
+          ) : savingsLoading ? (
+            <div role="status" aria-label="Loading investments" className="space-y-3">
               {[1,2,3].map(i => <div key={i} className="h-20 bg-gray-100 dark:bg-gray-700 rounded-2xl animate-pulse" />)}
             </div>
           ) : savings.length === 0 ? (
@@ -479,7 +491,7 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
                   return (
                     <div key={s.id} className="flex items-center px-5 py-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors group">
                       {/* Type icon */}
-                      <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-lg flex-shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-indigo-50 dark:bg-indigo-500/15 flex items-center justify-center text-lg flex-shrink-0">
                         {t.icon}
                       </div>
 
@@ -525,7 +537,7 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
                       ) : null}
 
                       {/* Actions */}
-                      <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                         <button
                           onClick={() => setEditSaving(s)}
                           aria-label={`Edit ${s.name}`}
@@ -535,12 +547,12 @@ export default function SavingsManager({ autoOpenAddGoal = false }: { autoOpenAd
                           Edit
                         </button>
                         <button
-                          onClick={() => deleteSaving(s.id)}
-                          disabled={deletingId === s.id}
-                          className="text-gray-300 dark:text-gray-600 hover:text-rose-400 text-lg px-1"
-                          title="Delete"
+                          onClick={() => deleteSaving(s)}
+                          aria-label={`Delete ${s.name}`}
+                          className="text-gray-400 dark:text-gray-500 hover:text-rose-400 text-lg px-1"
+                          title="Delete (you can Undo)"
                         >
-                          {deletingId === s.id ? '…' : '🗑️'}
+                          🗑️
                         </button>
                       </div>
                     </div>

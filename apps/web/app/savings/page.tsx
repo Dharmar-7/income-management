@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import AppNav from '@/components/AppNav';
 import SavingsManager from './SavingsManager';
 
+export const metadata = { title: 'Savings & Investments' };
+
 // ?add=goal (e.g. the Coach's "Add a goal") opens the add-goal modal.
 export default async function SavingsPage({ searchParams }: { searchParams: Promise<{ add?: string }> }) {
   const { userId } = await auth();

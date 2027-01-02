@@ -96,7 +96,7 @@ export default function StockCheckView() {
         </div>
 
         {/* ── Result ── */}
-        <div className="space-y-4 lg:sticky lg:top-6">
+        <div className="space-y-4 lg:sticky lg:top-[calc(var(--nav-h)+1.5rem)]">
           {hasResult && result.verdict ? (
             <>
               <div className={`${cardCls} p-5 flex items-center gap-5`}>

@@ -5,7 +5,7 @@
  */
 import '@testing-library/jest-dom';
 import { ReactNode } from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/context/ToastContext';
 import { apiFetch } from '@/lib/api';
@@ -199,6 +199,47 @@ describe('Recurring', () => {
     expect(await screen.findByText(/marked paid and recorded as a new transaction/)).toBeInTheDocument();
     expect(JSON.parse(String(callsTo('POST', '/recurring/r1/pay')[0][2]?.body))).toEqual({});
   });
+
+  const wifi = { ...rent, id: 'w1', name: 'Wi-Fi', amount: 500, variableAmount: true };
+
+  it('shows a varying bill as an estimate', async () => {
+    route({ '/recurring': [wifi, rent] });
+    wrap(<RecurringManager />);
+    expect(await screen.findByText('−≈₹500')).toBeInTheDocument();
+    expect(screen.getByText('〰 varies')).toBeInTheDocument();
+    expect(screen.getByText(/includes estimates for bills that vary/)).toBeInTheDocument();
+  });
+
+  it('asks a varying bill how much it was this time, and sends that amount', async () => {
+    route({
+      '/recurring': [wifi],
+      '/transactions': { data: [] },
+      'POST /recurring/w1/pay': { linkResult: { transactionId: 'new', autoCreated: true }, paidAmount: 700 },
+    });
+    wrap(<RecurringManager />);
+    fireEvent.click(await screen.findByText('✓ Mark paid'));
+    fireEvent.click(await screen.findByText(/Skip linking/));
+    const dialog = await screen.findByRole('dialog', { name: /How much was Wi-Fi this time/ });
+    const input = within(dialog).getByLabelText('Amount this time (₹)');
+    expect(input).toHaveValue(500);
+    fireEvent.change(input, { target: { value: '700' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+    await waitFor(() => expect(callsTo('POST', '/recurring/w1/pay')).toHaveLength(1));
+    expect(JSON.parse(String(callsTo('POST', '/recurring/w1/pay')[0][2]?.body))).toEqual({ amount: 700 });
+    expect(await screen.findByText(/Next time’s estimate: ₹700/)).toBeInTheDocument();
+  });
+
+  it('turns "Changes each time" on when adding a bill', async () => {
+    route({ '/recurring': [], '/transactions/categories': [], 'POST /recurring': { id: 'n1' } });
+    wrap(<RecurringManager />);
+    fireEvent.click(await screen.findByText('＋ Add recurring'));
+    fireEvent.change(screen.getByPlaceholderText('e.g. Rent, Netflix, Salary'), { target: { value: 'Electricity' } });
+    fireEvent.click(screen.getByRole('button', { name: '〰 Changes each time' }));
+    fireEvent.change(screen.getByLabelText('Usual amount (₹)'), { target: { value: '1200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(callsTo('POST', '/recurring')).toHaveLength(1));
+    expect(JSON.parse(String(callsTo('POST', '/recurring')[0][2]?.body))).toMatchObject({ name: 'Electricity', amount: 1200, variableAmount: true });
+  });
 });
 
 // ─── Bank balance chip ──────────────────────────────────────────────────────
@@ -228,5 +269,96 @@ describe('BankBalanceChip', () => {
     await waitFor(() => expect(callsTo('PATCH', '/banks/b2')).toHaveLength(1));
     expect(JSON.parse(String(callsTo('PATCH', '/banks/b2')[0][2]?.body))).toEqual({ balance: 25000 });
     expect(await screen.findByText('TMB balance set to ₹25,000')).toBeInTheDocument();
+  });
+});
+
+// ─── UX pass: load errors, Undo deletes, local dates ───────────────────────
+
+describe('Load errors are not empty states', () => {
+  it('Loans: a failed load shows Try again (not "No loans tracked"), and retry refetches', async () => {
+    let fail = true;
+    route({ '/loans': () => { if (fail) throw new Error('down'); return [homeLoan]; } });
+    wrap(<LoansManager />);
+    expect(await screen.findByText('Couldn’t load your loans')).toBeInTheDocument();
+    expect(screen.queryByText('No loans tracked')).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('SBI Home')).toBeInTheDocument();
+    expect(callsTo('GET', '/loans')).toHaveLength(2);
+  });
+
+  it('Recurring: a failed load shows Try again, not "No recurring transactions"', async () => {
+    let fail = true;
+    route({ '/recurring': () => { if (fail) throw new Error('down'); return []; } });
+    wrap(<RecurringManager />);
+    expect(await screen.findByText('Couldn’t load your recurring items')).toBeInTheDocument();
+    expect(screen.queryByText('No recurring transactions')).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No recurring transactions')).toBeInTheDocument();
+  });
+
+  it('Settlements: a failed load shows Try again, not the how-it-works empty card', async () => {
+    route({ '/settlements': () => { throw new Error('down'); }, '/transactions': { data: [] } });
+    wrap(<SettlementsManager />);
+    expect(await screen.findByText('Couldn’t load your settlements')).toBeInTheDocument();
+    expect(screen.queryByText('How Settlements work')).not.toBeInTheDocument();
+  });
+});
+
+describe('Delete with Undo', () => {
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('Loans: hides the loan at once and only deletes after the Undo window', async () => {
+    jest.useFakeTimers();
+    route({ '/loans': [homeLoan], 'DELETE /loans/l1': {} });
+    wrap(<LoansManager />);
+    fireEvent.click(await screen.findByLabelText('Delete SBI Home'));
+    expect(screen.queryByText('SBI Home')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(callsTo('DELETE', '/loans/l1')).toHaveLength(0);
+    await act(async () => { jest.advanceTimersByTime(6000); });
+    await waitFor(() => expect(callsTo('DELETE', '/loans/l1')).toHaveLength(1));
+  });
+
+  it('Recurring: Undo brings the item back and nothing is deleted', async () => {
+    const rent = { id: 'r1', name: 'Rent', amount: 12000, type: 'DEBIT', frequency: 'MONTHLY', dayOfMonth: 5, dayOfWeek: null, startDate: '2026-01-05', nextDueDate: new Date(Date.now() + 10 * 86400000).toISOString(), isActive: true, note: null, category: null };
+    jest.useFakeTimers();
+    route({ '/recurring': [rent], 'DELETE /recurring/r1': {} });
+    wrap(<RecurringManager />);
+    fireEvent.click(await screen.findByLabelText('Delete Rent'));
+    expect(screen.queryByText('Rent')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByText('Rent')).toBeInTheDocument();
+    await act(async () => { jest.advanceTimersByTime(20000); });
+    expect(callsTo('DELETE', '/recurring/r1')).toHaveLength(0);
+  });
+
+  it('Recurring: a failed delete brings the item back with an error', async () => {
+    const rent = { id: 'r1', name: 'Rent', amount: 12000, type: 'DEBIT', frequency: 'MONTHLY', dayOfMonth: 5, dayOfWeek: null, startDate: '2026-01-05', nextDueDate: new Date(Date.now() + 10 * 86400000).toISOString(), isActive: true, note: null, category: null };
+    jest.useFakeTimers();
+    route({ '/recurring': [rent], 'DELETE /recurring/r1': () => { throw new Error('offline'); } });
+    wrap(<RecurringManager />);
+    fireEvent.click(await screen.findByLabelText('Delete Rent'));
+    await act(async () => { jest.advanceTimersByTime(6000); });
+    jest.useRealTimers();
+    expect(await screen.findByText('Couldn’t delete “Rent”: offline')).toBeInTheDocument();
+    expect(await screen.findByText('Rent')).toBeInTheDocument();
+  });
+});
+
+describe('Settlements linked transaction date', () => {
+  it('uses the local (IST) day of the picked transaction, not its UTC day', async () => {
+    route({
+      '/settlements': [ravi],
+      // 19:00 UTC on the 4th is 00:30 IST on the 5th.
+      '/transactions': { data: [{ id: 'txl', merchant: 'Late GPay', amount: 400, date: '2027-01-04T19:00:00Z', type: 'CREDIT' }] },
+    });
+    wrap(<SettlementsManager />);
+    fireEvent.click(await screen.findByText('＋ Return'));
+    const dialog = await screen.findByRole('dialog', { name: 'Record a return' });
+    fireEvent.click(within(dialog).getByText('▼ Pick from recent transactions'));
+    fireEvent.click(await within(dialog).findByText('Late GPay'));
+    expect(within(dialog).getByLabelText('Date')).toHaveValue('2027-01-05');
   });
 });

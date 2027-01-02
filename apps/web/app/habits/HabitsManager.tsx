@@ -6,10 +6,11 @@ import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import {
-  type Board, type CheckStatus, type HabitRow, boardKey, habitColor, HABIT_COLORS, isoAddDays, localToday, nextStatus,
+  type ArchivedHabit, type Board, type CheckStatus, type HabitRow, archivedKey, boardKey, habitColor, HABIT_COLORS, isoAddDays, localToday, nextStatus,
 } from '@/lib/habits';
 import {
-  cardCls, ConfirmDialog, type ConfirmData, ghostBtn, inputCls, labelCls, Modal, PageHeader, primaryBtn, SlowSaveHint,
+  cardCls, ConfirmDialog, type ConfirmData, Field, ghostBtn, inputCls, labelCls, ListSkeleton, LoadError, Modal, PageHeader,
+  primaryBtn, SlowSaveHint,
 } from '@/components/ui';
 
 // Web version of the mobile Habits screen: daily score, a weekly board you can
@@ -44,15 +45,25 @@ export default function HabitsManager() {
   const [form, setForm] = useState<{ editing: HabitRow | null } | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmData | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const anchor = isoAddDays(today, weekOffset * 7);
   const key = boardKey(today, anchor);
-  const { data: board, isLoading } = useQuery<Board>({
+  const { data: board, isLoading, isError, refetch } = useQuery<Board>({
     queryKey: key,
     queryFn: async () => apiFetch(`/habits?today=${today}&anchor=${anchor}`, (await getToken())!),
     staleTime: 2 * 60 * 1000,
   });
   const habits = board?.habits ?? [];
+
+  // Archived habits load only when the list is opened — or when the board is
+  // empty, to tell "archived everything" apart from "never had any".
+  const { data: archived, isError: archivedError, refetch: refetchArchived } = useQuery<ArchivedHabit[]>({
+    queryKey: archivedKey(today),
+    queryFn: async () => apiFetch(`/habits/archived?today=${today}`, (await getToken())!),
+    enabled: showArchived || (!!board && habits.length === 0),
+    staleTime: 2 * 60 * 1000,
+  });
 
   function invalidate() {
     qc.invalidateQueries({ queryKey: ['habits'] });
@@ -113,11 +124,47 @@ export default function HabitsManager() {
     }
   }
 
-  function remove(h: HabitRow) {
+  async function setArchivedFlag(id: string, isArchived: boolean) {
+    await apiFetch(`/habits/${id}`, (await getToken())!, { method: 'PATCH', body: JSON.stringify({ isArchived }) });
+  }
+
+  // Archive: off the board straight away, history kept, with Undo.
+  async function archive(h: HabitRow) {
+    setForm(null);
+    qc.setQueriesData<Board>({ queryKey: ['habits'] }, prev =>
+      prev?.habits ? { ...prev, habits: prev.habits.filter(x => x.id !== h.id) } : prev);
+    try {
+      await setArchivedFlag(h.id, true);
+      toast.show(`Archived “${h.name}” — its history is kept`, {
+        type: 'success',
+        actionLabel: 'Undo',
+        onAction: () => { void restore(h.id, h.name, true); },
+      });
+    } catch {
+      toast.show('Couldn’t archive the habit.', { type: 'error' });
+    } finally {
+      invalidate();
+    }
+  }
+
+  async function restore(id: string, name: string, quiet = false) {
+    try {
+      await setArchivedFlag(id, false);
+      if (!quiet) toast.show(`Restored “${name}”`, { type: 'success' });
+    } catch {
+      toast.show('Couldn’t restore the habit.', { type: 'error' });
+    } finally {
+      invalidate();
+    }
+  }
+
+  function remove(h: { id: string; name: string }, fromArchive = false) {
     setForm(null);
     setConfirm({
       title: 'Delete habit', icon: '🗑️', confirmLabel: 'Delete', destructive: true,
-      message: `Delete "${h.name}" and all its check-ins? This cannot be undone.`,
+      message: fromArchive
+        ? `Delete "${h.name}" and all its check-ins for good? This cannot be undone, and days where this was your only activity drop out of your overall streak.`
+        : `Delete "${h.name}" and all its check-ins? This cannot be undone. To hide it but keep its history and streak days, use Archive instead.`,
       onConfirm: async () => {
         try {
           await apiFetch(`/habits/${h.id}`, (await getToken())!, { method: 'DELETE' });
@@ -140,7 +187,8 @@ export default function HabitsManager() {
         action={<button onClick={() => setForm({ editing: null })} className={primaryBtn}>＋ Add habit</button>}
       />
 
-      {isLoading && <p className="text-gray-400 text-sm">Loading…</p>}
+      {isLoading && <div className="max-w-xl"><ListSkeleton rows={4} label="Loading habits" /></div>}
+      {isError && !board && <LoadError what="your habits" onRetry={() => refetch()} className="max-w-xl" />}
 
       {board && (
         <div className={`${cardCls} p-5 mb-6 max-w-xl`}>
@@ -158,7 +206,14 @@ export default function HabitsManager() {
         </div>
       )}
 
-      {board && habits.length === 0 && (
+      {board && habits.length === 0 && (archived?.length ?? 0) > 0 && (
+        <div className={`${cardCls} p-8 text-center max-w-xl mb-6`}>
+          <p className="text-4xl">🗄️</p>
+          <h3 className="text-lg font-bold text-gray-900 dark:text-white mt-2">All your habits are archived</h3>
+          <p className="text-sm text-gray-500 mt-1">Restore one from Archived habits below, or add a new one.</p>
+        </div>
+      )}
+      {board && habits.length === 0 && archived && archived.length === 0 && (
         <div className={`${cardCls} p-8 text-center max-w-xl`}>
           <p className="text-4xl">🌱</p>
           <h3 className="text-lg font-bold text-gray-900 dark:text-white mt-2">No habits yet</h3>
@@ -268,10 +323,57 @@ export default function HabitsManager() {
         </>
       )}
 
+      {board && (
+        <section className="mt-8 max-w-3xl" aria-label="Archived habits">
+          <button
+            type="button"
+            onClick={() => setShowArchived(s => !s)}
+            aria-expanded={showArchived}
+            className="flex items-center gap-2 text-sm font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+          >
+            <span aria-hidden className={`inline-block transition-transform ${showArchived ? 'rotate-90' : ''}`}>›</span>
+            🗄️ Archived habits{archived ? ` (${archived.length})` : ''}
+          </button>
+          {showArchived && (
+            <div className="mt-3">
+              {archivedError && !archived ? (
+                <LoadError what="archived habits" onRetry={() => refetchArchived()} />
+              ) : !archived ? (
+                <ListSkeleton rows={2} label="Loading archived habits" />
+              ) : archived.length === 0 ? (
+                <p className="text-sm text-gray-400">Nothing archived. Open a habit and press 🗄️ Archive to hide it without losing its history.</p>
+              ) : (
+                <ul className="grid gap-2 md:grid-cols-2">
+                  {archived.map(a => (
+                    <li key={a.id} className={`${cardCls} p-3 flex items-center gap-3`} data-testid="archived-habit">
+                      <span className="w-9 h-9 rounded-xl flex items-center justify-center text-lg opacity-70" style={{ backgroundColor: habitColor(a.color).soft }}>{a.icon}</span>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-gray-800 dark:text-gray-200 truncate">{a.name}</p>
+                        <p className="text-xs text-gray-500">
+                          {a.totalCheckins} check-in{a.totalCheckins === 1 ? '' : 's'} · best {a.longestStreak} · archived{' '}
+                          {new Date(a.archivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                        </p>
+                      </div>
+                      <button type="button" onClick={() => restore(a.id, a.name)} className="rounded-full border border-indigo-300 px-3 py-1 text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/10">
+                        Restore
+                      </button>
+                      <button type="button" onClick={() => remove(a, true)} aria-label={`Delete ${a.name} for good`} className="text-gray-400 hover:text-rose-500 px-1">
+                        🗑️
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {form && (
         <HabitForm
           editing={form.editing}
           onClose={() => setForm(null)}
+          onArchive={form.editing ? () => archive(form.editing!) : undefined}
           onDelete={form.editing ? () => remove(form.editing!) : undefined}
           onSaved={msg => { setForm(null); invalidate(); toast.show(msg, { type: 'success' }); }}
         />
@@ -284,8 +386,8 @@ export default function HabitsManager() {
 const ICONS = ['✅', '💪', '📖', '🤖', '🗣️', '📈', '🎬', '😴', '🧘', '💧', '🏃', '🎯', '🎨', '🎸'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']; // index 0=Sun … 6=Sat
 
-function HabitForm({ editing, onClose, onSaved, onDelete }: {
-  editing: HabitRow | null; onClose: () => void; onSaved: (msg: string) => void; onDelete?: () => void;
+function HabitForm({ editing, onClose, onSaved, onDelete, onArchive }: {
+  editing: HabitRow | null; onClose: () => void; onSaved: (msg: string) => void; onDelete?: () => void; onArchive?: () => void;
 }) {
   const { getToken } = useAuth();
   const [name, setName] = useState(editing?.name ?? '');
@@ -296,6 +398,8 @@ function HabitForm({ editing, onClose, onSaved, onDelete }: {
   const [note, setNote] = useState(editing?.note ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const snapshot = JSON.stringify([name, icon, color, weeklyTarget, days, note]);
+  const [initial] = useState(snapshot);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -317,51 +421,59 @@ function HabitForm({ editing, onClose, onSaved, onDelete }: {
   }
 
   return (
-    <Modal title={editing ? 'Edit habit' : 'New habit'} onClose={onClose} wide>
+    <Modal title={editing ? 'Edit habit' : 'New habit'} onClose={onClose} wide dirty={!saving && snapshot !== initial}>
       <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label className={labelCls}>Name</label>
+        <Field label="Name">
           <input autoFocus className={inputCls} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Read 20 pages" maxLength={120} />
-        </div>
-        <div>
-          <label className={labelCls}>Icon</label>
+        </Field>
+        <div role="group" aria-label="Icon">
+          <span className={labelCls}>Icon</span>
           <div className="flex flex-wrap gap-1.5">
             {ICONS.map(i => (
-              <button key={i} type="button" onClick={() => setIcon(i)} aria-label={`Icon ${i}`}
+              <button key={i} type="button" onClick={() => setIcon(i)} aria-label={`Icon ${i}`} aria-pressed={icon === i}
                 className={`w-10 h-10 rounded-xl text-xl border ${icon === i ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15' : 'border-gray-200 dark:border-gray-600'}`}>{i}</button>
             ))}
           </div>
         </div>
-        <div>
-          <label className={labelCls}>Colour</label>
+        <div role="group" aria-label="Colour">
+          <span className={labelCls}>Colour</span>
           <div className="flex gap-2">
             {Object.entries(HABIT_COLORS).map(([k, c]) => (
-              <button key={k} type="button" onClick={() => setColor(k)} aria-label={`Colour ${k}`}
+              <button key={k} type="button" onClick={() => setColor(k)} aria-label={`Colour ${k}`} aria-pressed={color === k}
                 className={`w-8 h-8 rounded-full border-2 ${color === k ? 'border-gray-900 dark:border-white' : 'border-transparent'}`} style={{ backgroundColor: c.base }} />
             ))}
           </div>
         </div>
-        <div>
-          <label className={labelCls}>Planned days</label>
+        <div role="group" aria-label="Planned days">
+          <span className={labelCls}>Planned days</span>
           <div className="flex gap-1.5">
             {WEEKDAYS.map((d, i) => (
-              <button key={d} type="button"
+              <button key={d} type="button" aria-pressed={days.includes(i)}
                 onClick={() => setDays(p => (p.includes(i) ? p.filter(x => x !== i) : [...p, i].sort()))}
                 className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${days.includes(i) ? 'border-indigo-500 bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-gray-200 dark:border-gray-600 text-gray-400'}`}>{d}</button>
             ))}
           </div>
         </div>
-        <div>
-          <label className={labelCls}>Weekly target: {weeklyTarget} day{weeklyTarget === 1 ? '' : 's'} a week counts as on track</label>
+        <Field label={<>Weekly target: {weeklyTarget} day{weeklyTarget === 1 ? '' : 's'} a week counts as on track</>}>
           <input type="range" min={1} max={7} value={weeklyTarget} onChange={e => setWeeklyTarget(Number(e.target.value))} className="w-full accent-indigo-600" />
-        </div>
-        <div>
-          <label className={labelCls}>Note <span className="text-gray-300">(optional)</span></label>
+        </Field>
+        <Field label={<>Note <span className="text-gray-300 dark:text-gray-500">(optional)</span></>}>
           <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} maxLength={300} />
-        </div>
+        </Field>
         {error && <p className="text-xs text-rose-500">{error}</p>}
+        {(onArchive || onDelete) && (
+          <div className="flex gap-3 items-center">
+            {onArchive && (
+              <button type="button" onClick={onArchive} title="Hide it from your board but keep its history and streak days"
+                className="rounded-xl px-4 py-2.5 text-sm font-semibold text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-white/5">
+                🗄️ Archive
+              </button>
+            )}
+            {onDelete && <button type="button" onClick={onDelete} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-rose-500 border border-rose-200 dark:border-rose-500/30">Delete</button>}
+            <p className="text-[11px] text-gray-400 flex-1">Archive hides it and keeps its history. Delete removes it for good.</p>
+          </div>
+        )}
         <div className="flex gap-3">
-          {onDelete && <button type="button" onClick={onDelete} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-rose-500 border border-rose-200 dark:border-rose-500/30">Delete</button>}
           <button type="button" onClick={onClose} className={`flex-1 ${ghostBtn}`}>Cancel</button>
           <button type="submit" disabled={saving} className={`flex-1 ${primaryBtn}`}>{saving ? 'Saving…' : editing ? 'Save' : 'Add habit'}</button>
         </div>

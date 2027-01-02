@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
-import { formatINR, ghostBtn, inputCls, labelCls, Modal, primaryBtn, SlowSaveHint } from '@/components/ui';
+import { amountInputProps, formatINR, ghostBtn, inputCls, labelCls, Modal, primaryBtn, SlowSaveHint } from '@/components/ui';
 import type { BudgetWithProgress } from './BudgetManager';
 
 const MONTHS = [
@@ -46,7 +46,7 @@ export default function EditBudgetModal({ budget, onClose, onSaved, onDelete }: 
   }
 
   return (
-    <Modal title="Edit Budget" subtitle={`${formatINR(budget.spent)} spent so far`} onClose={onClose}>
+    <Modal title="Edit Budget" subtitle={`${formatINR(budget.spent)} spent so far`} onClose={onClose} dirty={amount !== String(budget.amount) && !saving}>
       <form onSubmit={submit} className="space-y-4">
         <div>
           <span className={labelCls}>Category</span>
@@ -66,7 +66,7 @@ export default function EditBudgetModal({ budget, onClose, onSaved, onDelete }: 
           <label htmlFor="edit-budget-amount" className={labelCls}>Monthly limit (₹)</label>
           <input
             id="edit-budget-amount"
-            autoFocus
+            {...amountInputProps}
             type="number"
             min="1"
             step="1"

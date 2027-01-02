@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState, type WheelEvent } from 'react';
 
 // Shared bits for the web feature pages (Settlements, Loans, Recurring, …),
 // so each page doesn't redefine its own modal, confirm dialog and formatters.
@@ -47,33 +47,69 @@ export const ghostBtn =
 export const cardCls =
   'bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-white/10 shadow-sm';
 
-// Centered modal; closes on backdrop click and Escape.
+// Centered modal; closes on backdrop click, ✕ and Escape.
+// - `dirty`: the form has unsaved input. Closing then asks "Discard changes?"
+//   first, so a stray click outside doesn't wipe a half-filled form.
+// - Focus moves into the dialog (first field), Tab stays inside it, and focus
+//   goes back to whatever opened it when it closes.
 // Open modals, oldest first. Escape closes only the top one, so a picker
 // opened over a form doesn't take the half-filled form down with it.
 const modalStack: symbol[] = [];
 
-export function Modal({ title, subtitle, onClose, children, wide }: {
-  title: string; subtitle?: string; onClose: () => void; children: ReactNode; wide?: boolean;
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+export function Modal({ title, subtitle, onClose, children, wide, dirty }: {
+  title: string; subtitle?: string; onClose: () => void; children: ReactNode; wide?: boolean; dirty?: boolean;
 }) {
   const [id] = useState(() => Symbol('modal'));
+  const [askDiscard, setAskDiscard] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const requestClose = () => { if (dirty) setAskDiscard(true); else onClose(); };
+  const requestCloseRef = useRef(requestClose);
+  useEffect(() => { requestCloseRef.current = requestClose; });
+
   useEffect(() => {
     modalStack.push(id);
     return () => { const i = modalStack.lastIndexOf(id); if (i >= 0) modalStack.splice(i, 1); };
   }, [id]);
+
+  // Focus in on open, back out on close.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const box = boxRef.current;
+    if (box && !box.contains(document.activeElement)) {
+      const first = box.querySelector<HTMLElement>('input:not([disabled]):not([type="hidden"]),textarea:not([disabled]),select:not([disabled])')
+        ?? box.querySelector<HTMLElement>(FOCUSABLE);
+      (first ?? box).focus();
+    }
+    return () => { if (opener && document.contains(opener)) opener.focus(); };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === id) onClose();
+      if (modalStack[modalStack.length - 1] !== id) return;
+      if (e.key === 'Escape') { e.preventDefault(); requestCloseRef.current(); return; }
+      if (e.key === 'Tab' && boxRef.current) {
+        const items = Array.from(boxRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => el.offsetParent !== null || el === document.activeElement);
+        if (!items.length) return;
+        const first = items[0], last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, id]);
+  }, [id]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40" onClick={requestClose}>
       <div
+        ref={boxRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full ${wide ? 'max-w-lg' : 'max-w-md'} max-h-[90vh] overflow-y-auto p-6 space-y-4`}
+        className={`bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full ${wide ? 'max-w-lg' : 'max-w-md'} max-h-[90vh] overflow-y-auto p-6 space-y-4 outline-none`}
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -81,8 +117,15 @@ export function Modal({ title, subtitle, onClose, children, wide }: {
             <h2 className="text-lg font-bold text-gray-900 dark:text-white">{title}</h2>
             {subtitle && <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{subtitle}</p>}
           </div>
-          <button onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl">✕</button>
+          <button type="button" onClick={requestClose} aria-label="Close" className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-xl w-9 h-9 -m-2 rounded-lg flex items-center justify-center">✕</button>
         </div>
+        {askDiscard && (
+          <div role="alertdialog" aria-label="Discard changes?" className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium text-amber-800 dark:text-amber-200 flex-1 min-w-[10rem]">Discard your changes?</p>
+            <button type="button" onClick={() => setAskDiscard(false)} className="rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-gray-700">Keep editing</button>
+            <button type="button" onClick={onClose} className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white">Discard</button>
+          </div>
+        )}
         {children}
       </div>
     </div>
@@ -180,3 +223,57 @@ export function PageHeader({ title, subtitle, action }: { title: string; subtitl
     </div>
   );
 }
+
+// Shown instead of the empty state when a load fails, so "couldn't load"
+// never looks like "you have nothing".
+export function LoadError({ what = 'this', onRetry, className = '' }: { what?: string; onRetry?: () => void; className?: string }) {
+  return (
+    <div role="alert" className={`${cardCls} p-6 text-center ${className}`}>
+      <p className="text-2xl mb-2" aria-hidden>⚠️</p>
+      <p className="font-semibold text-gray-900 dark:text-white">Couldn’t load {what}</p>
+      <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+        Check your connection. If Velora was idle, the server may still be waking up.
+      </p>
+      {onRetry && (
+        <button type="button" onClick={onRetry} className={`${primaryBtn} mt-4`}>Try again</button>
+      )}
+    </div>
+  );
+}
+
+// Pulse placeholder rows while a list loads (instead of "Loading…" text).
+export function ListSkeleton({ rows = 4, label = 'Loading' }: { rows?: number; label?: string }) {
+  return (
+    <div role="status" aria-label={label} className="space-y-3">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className={`${cardCls} p-4 flex items-center gap-4 animate-pulse`}>
+          <div className="h-10 w-10 rounded-full bg-gray-200 dark:bg-gray-700" />
+          <div className="flex-1 space-y-2">
+            <div className="h-3.5 w-1/3 rounded bg-gray-200 dark:bg-gray-700" />
+            <div className="h-3 w-1/4 rounded bg-gray-100 dark:bg-gray-700/60" />
+          </div>
+          <div className="h-4 w-16 rounded bg-gray-200 dark:bg-gray-700" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A label wrapped around ONE input, so clicking the label focuses it and
+// screen readers read the label. Don't wrap chip groups (buttons) in it.
+export function Field({ label, hint, children, className = '' }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <label className={`block ${className}`}>
+      <span className={labelCls}>{label}</span>
+      {children}
+      {hint && <span className="block text-xs text-gray-400 dark:text-gray-500 mt-1">{hint}</span>}
+    </label>
+  );
+}
+
+// Spread on amount inputs: the number keypad on phones, and the mouse wheel
+// doesn't change the amount by accident on desktop.
+export const amountInputProps = {
+  inputMode: 'decimal' as const,
+  onWheel: (e: WheelEvent<HTMLInputElement>) => e.currentTarget.blur(),
+};

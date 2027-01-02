@@ -80,7 +80,7 @@ describe('Jobs page', () => {
     wrap(<JobsView />);
     fireEvent.change(screen.getByLabelText('Role or keyword'), { target: { value: 'React' } });
     fireEvent.change(screen.getByLabelText('Company'), { target: { value: 'Acme' } });
-    fireEvent.click(screen.getByRole('button', { name: /Remote/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: /All major markets/, expanded: false }));
 
     const filters = screen.getByTestId('filters');
     fireEvent.click(within(filters).getByRole('button', { name: 'Contract' }));
@@ -88,7 +88,7 @@ describe('Jobs page', () => {
     fireEvent.change(within(filters).getByLabelText('Minimum salary'), { target: { value: '50,000' } });
 
     // Location: pick Japan in the country picker.
-    fireEvent.click(within(filters).getByRole('button', { name: /Remote/ }));
+    fireEvent.click(within(filters).getByRole('button', { name: /All major markets/ }));
     const dialog = screen.getByRole('dialog', { name: 'Location' });
     fireEvent.change(within(dialog).getByLabelText('Search countries'), { target: { value: 'japan' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Japan' }));
@@ -144,10 +144,53 @@ describe('Jobs page', () => {
     expect(screen.getByRole('button', { name: 'Unhide' })).toBeInTheDocument();
   });
 
+  it('searches All major markets by default', async () => {
+    wrap(<JobsView />);
+    await search();
+    expect(lastPath()).toBe('/jobs?what=React&country=all&sortByDate=true');
+  });
+
+  it('moves an old saved Remote default to All once, but keeps Remote chosen since', async () => {
+    localStorage.setItem('velora-jobs-filters', JSON.stringify({ where: 'remote', level: 'junior' }));
+    const { unmount } = wrap(<JobsView />);
+    await screen.findByRole('button', { name: /All major markets · \+1/ }); // saved filters loaded
+    await search();
+    expect(lastPath()).toBe('/jobs?what=React&country=all&level=junior&sortByDate=true');
+    unmount();
+
+    localStorage.setItem('velora-jobs-filters', JSON.stringify({ v: 2, where: 'remote' }));
+    wrap(<JobsView />);
+    await screen.findAllByText(/🌍 Remote/);
+    await search();
+    expect(lastPath()).toBe('/jobs?what=React&remote=true&sortByDate=true');
+  });
+
+  it('says when a picked country returned no jobs', async () => {
+    localStorage.setItem('velora-jobs-filters', JSON.stringify({ v: 2, where: 'in,jp' }));
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith('/jobs?')) return { jobs, count: jobs.length, sources: ['Adzuna'], countries: { in: 2, jp: 0 } } as never;
+      throw new Error(`unmocked ${path}`);
+    });
+    wrap(<JobsView />);
+    await screen.findAllByText(/India \+1/);
+    await search();
+    expect(await screen.findByTestId('empty-countries')).toHaveTextContent('No jobs came back for 🇯🇵 Japan right now');
+  });
+
+  it('shows no empty-country note for All, or when every country returned jobs', async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith('/jobs?')) return { jobs, count: jobs.length, sources: ['Adzuna'], countries: { in: 0, us: 2 } } as never;
+      throw new Error(`unmocked ${path}`);
+    });
+    wrap(<JobsView />);
+    await search();
+    expect(screen.queryByTestId('empty-countries')).not.toBeInTheDocument();
+  });
+
   it('caps the country picker at 5 countries', async () => {
     wrap(<JobsView />);
-    fireEvent.click(screen.getByRole('button', { name: /Remote/, expanded: false }));
-    fireEvent.click(within(screen.getByTestId('filters')).getByRole('button', { name: /Remote/ }));
+    fireEvent.click(screen.getByRole('button', { name: /All major markets/, expanded: false }));
+    fireEvent.click(within(screen.getByTestId('filters')).getByRole('button', { name: /All major markets/ }));
     const dialog = screen.getByRole('dialog', { name: 'Location' });
     for (const name of ['India', 'Japan', 'Germany', 'Canada', 'Australia', 'Brazil']) {
       // Narrow the list first (keeps the test fast), then tick the country.
@@ -166,7 +209,7 @@ describe('Jobs page', () => {
     await screen.findByRole('button', { name: '⭐ Saved search' });
     const saved = stored('velora-job-searches');
     expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({ label: 'React · 🌍 Remote', seenJobIds: ['j1', 'j2'] });
+    expect(saved[0]).toMatchObject({ label: 'React · 🌐 All major markets', seenJobIds: ['j1', 'j2'] });
     expect(screen.getByText(/Alerts for new matches come from the searches saved in the phone app/)).toBeInTheDocument();
     expect(screen.getByTestId('result-count')).toHaveTextContent('no new since last visit');
 
@@ -174,7 +217,7 @@ describe('Jobs page', () => {
     unmount();
     jobs = [job('j3', 'React Lead'), ...jobs];
     wrap(<JobsView />);
-    fireEvent.click(await screen.findByRole('button', { name: '⭐ React · 🌍 Remote' }));
+    fireEvent.click(await screen.findByRole('button', { name: '⭐ React · 🌐 All major markets' }));
     await screen.findByText('React Lead');
     expect(screen.getByTestId('result-count')).toHaveTextContent('3 jobs · 1 new since last visit');
     const lead = screen.getByText('React Lead').closest('article')!;

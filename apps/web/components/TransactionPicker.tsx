@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/nextjs';
 import { apiFetch } from '@/lib/api';
-import { Modal, formatINR, inputCls, ghostBtn } from '@/components/ui';
+import { Modal, formatINR, inputCls, ghostBtn, ListSkeleton, LoadError } from '@/components/ui';
 
 export interface PickerTx {
   id: string;
@@ -42,7 +42,7 @@ export default function TransactionPicker({ onClose, onPick, suggestAmount, type
     ...(type && { type }),
   });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['tx-picker', search, sortBy, type],
     queryFn: async () => apiFetch<{ data: PickerTx[] }>(`/transactions?${params}`, (await getToken())!),
     staleTime: 60 * 1000,
@@ -56,6 +56,7 @@ export default function TransactionPicker({ onClose, onPick, suggestAmount, type
   const row = (t: PickerTx, hint = false) => (
     <button
       key={t.id}
+      type="button"
       onClick={() => onPick(t)}
       className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left hover:bg-gray-50 dark:hover:bg-gray-700 ${hint ? 'bg-indigo-50 dark:bg-indigo-500/10' : ''}`}
     >
@@ -71,12 +72,14 @@ export default function TransactionPicker({ onClose, onPick, suggestAmount, type
 
   return (
     <Modal title={title ?? 'Link a transaction'} subtitle={subtitle} onClose={onClose} wide>
-      <input autoFocus value={input} onChange={e => setInput(e.target.value)} placeholder="Search merchant or note…" className={inputCls} />
-      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+      <input autoFocus type="search" aria-label="Search transactions" value={input} onChange={e => setInput(e.target.value)} placeholder="Search merchant or note…" className={inputCls} />
+      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400" role="group" aria-label="Sort by">
         Sort:
         {(['date', 'amount'] as const).map(k => (
           <button
             key={k}
+            type="button"
+            aria-pressed={sortBy === k}
             onClick={() => setSortBy(k)}
             className={`px-2.5 py-1 rounded-full border ${sortBy === k ? 'border-indigo-500 text-indigo-600 dark:text-indigo-300' : 'border-gray-200 dark:border-gray-600'}`}
           >
@@ -85,8 +88,9 @@ export default function TransactionPicker({ onClose, onPick, suggestAmount, type
         ))}
       </div>
       <div className="max-h-80 overflow-y-auto -mx-1 space-y-0.5">
-        {isLoading && <p className="text-sm text-gray-400 text-center py-6">Loading…</p>}
-        {!isLoading && all.length === 0 && <p className="text-sm text-gray-400 text-center py-6">No transactions found.</p>}
+        {isLoading && <ListSkeleton rows={3} label="Loading transactions" />}
+        {isError && !data && <LoadError what="your transactions" onRetry={() => refetch()} />}
+        {!isLoading && !isError && all.length === 0 && <p className="text-sm text-gray-400 text-center py-6">No transactions found.</p>}
         {suggested.length > 0 && (
           <>
             <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-300 px-3 pt-1">Likely matches</p>
@@ -96,7 +100,7 @@ export default function TransactionPicker({ onClose, onPick, suggestAmount, type
         )}
         {rest.map(t => row(t))}
       </div>
-      <button onClick={() => onPick(null)} className={`w-full ${ghostBtn}`}>
+      <button type="button" onClick={() => onPick(null)} className={`w-full ${ghostBtn}`}>
         Skip linking (Velora matches it or records a new one)
       </button>
     </Modal>
