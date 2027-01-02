@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Animated,
   Modal,
   View,
   Text,
@@ -13,6 +14,9 @@ import { useAuth } from '@clerk/clerk-expo';
 import { apiFetch } from '@/lib/api';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import AppAlert from '@/components/AppAlert';
+import IconButton from '@/components/IconButton';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hSuccess } from '@/lib/haptics';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 
@@ -28,6 +32,7 @@ export default function ContributeGoalSheet({ visible, goalId, goalName, onClose
   const { getToken } = useAuth();
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
+  const drag = useSheetDrag(visible, onClose);
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const [amount, setAmount] = useState('');
@@ -48,6 +53,7 @@ export default function ContributeGoalSheet({ visible, goalId, goalName, onClose
         body: JSON.stringify({ amount: sign * value }),
       });
       setAmount('');
+      hSuccess();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -62,21 +68,22 @@ export default function ContributeGoalSheet({ visible, goalId, goalName, onClose
       <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
         <View style={styles.modalRoot}>
           <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-          <View
+          <Animated.View
             style={[
               styles.sheet,
               {
                 paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24),
                 marginBottom: keyboardHeight,
               },
+              drag.sheetStyle,
             ]}
           >
-            <View style={styles.handle} />
-            <View style={styles.header}>
-              <Text style={styles.title} numberOfLines={1}>Add to “{goalName}”</Text>
-              <TouchableOpacity onPress={onClose}>
-                <Text style={styles.closeBtn}>✕</Text>
-              </TouchableOpacity>
+            <View {...drag.handlers}>
+              <View style={styles.handle} />
+              <View style={styles.header}>
+                <Text style={styles.title} numberOfLines={1}>Add to “{goalName}”</Text>
+                <IconButton icon="✕" label="Close" onPress={onClose} color={c.textFaint} style={{ marginRight: -10 }} />
+              </View>
             </View>
 
             <Text style={styles.label}>Amount (₹)</Text>
@@ -109,7 +116,7 @@ export default function ContributeGoalSheet({ visible, goalId, goalName, onClose
                 }
               </TouchableOpacity>
             </View>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
 
@@ -142,7 +149,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     alignItems: 'center', marginBottom: 16, gap: 12,
   },
   title: { fontSize: 18, fontWeight: '700', color: c.text, flex: 1 },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   label: { fontSize: 12, fontWeight: '500', color: c.textMuted, marginBottom: 6 },
   input: {

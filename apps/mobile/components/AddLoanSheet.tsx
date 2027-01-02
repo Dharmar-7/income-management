@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  Modal, View, Text, TextInput, TouchableOpacity,
+  Animated, Modal, View, Text, TextInput, TouchableOpacity,
   ScrollView, ActivityIndicator, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,7 +8,11 @@ import { useAuth } from '@clerk/clerk-expo';
 import { apiFetch } from '@/lib/api';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import DatePickerField from '@/components/DatePickerField';
+import IconButton from '@/components/IconButton';
 import { useTheme } from '@/context/ThemeContext';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hError, hSuccess } from '@/lib/haptics';
 import type { Theme } from '@/lib/theme';
 import type { LoanItem, LoanType } from '@/app/(tabs)/loans';
 
@@ -46,7 +50,15 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
   const [startDate, setStartDate]   = useState(new Date().toISOString());
   const [note, setNote]             = useState('');
   const [saving, setSaving]         = useState(false);
-  const [error, setError]           = useState('');
+  const [error, setError]           = useState(''); // server error
+  const [tried, setTried]           = useState(false); // Save tapped → inline hints
+  const lenderRef = useRef<TextInput>(null);
+  const principalRef = useRef<TextInput>(null);
+  const rateRef = useRef<TextInput>(null);
+  const tenureRef = useRef<TextInput>(null);
+  const emiDayRef = useRef<TextInput>(null);
+  // What the form held when it opened — "dirty" = anything differs from this.
+  const initial = useRef({ loanType: 'PERSONAL_LOAN' as LoanType, name: '', lender: '', principal: '', rate: '', tenure: '', emiDay: '1', startDate: '', note: '' });
 
   // Computed EMI preview
   const emiPreview = useMemo(() => {
@@ -61,32 +73,50 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
 
   useEffect(() => {
     if (visible) {
-      if (editing) {
-        setLoanType(editing.loanType);
-        setName(editing.name);
-        setLender(editing.lender);
-        setPrincipal(String(editing.principalAmount));
-        setRate(String(editing.interestRate));
-        setTenure(String(editing.tenure));
-        setEmiDay(String(editing.emiDay));
-        setStartDate(editing.startDate);
-        setNote(editing.note ?? '');
-      } else {
-        setLoanType('PERSONAL_LOAN'); setName(''); setLender('');
-        setPrincipal(''); setRate(''); setTenure('');
-        setEmiDay('1'); setStartDate(new Date().toISOString()); setNote('');
-      }
+      const seed = editing
+        ? {
+            loanType: editing.loanType,
+            name: editing.name,
+            lender: editing.lender,
+            principal: String(editing.principalAmount),
+            rate: String(editing.interestRate),
+            tenure: String(editing.tenure),
+            emiDay: String(editing.emiDay),
+            startDate: editing.startDate,
+            note: editing.note ?? '',
+          }
+        : {
+            loanType: 'PERSONAL_LOAN' as LoanType, name: '', lender: '', principal: '', rate: '', tenure: '',
+            emiDay: '1', startDate: new Date().toISOString(), note: '',
+          };
+      initial.current = seed;
+      setLoanType(seed.loanType); setName(seed.name); setLender(seed.lender);
+      setPrincipal(seed.principal); setRate(seed.rate); setTenure(seed.tenure);
+      setEmiDay(seed.emiDay); setStartDate(seed.startDate); setNote(seed.note);
       setError('');
+      setTried(false);
     }
   }, [visible, editing]);
 
+  const init = initial.current;
+  const dirty = !saving && (
+    loanType !== init.loanType || name !== init.name || lender !== init.lender || principal !== init.principal ||
+    rate !== init.rate || tenure !== init.tenure || emiDay !== init.emiDay || startDate !== init.startDate || note !== init.note
+  );
+  const guard = useDiscardGuard(dirty, onClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
+
+  // Inline validation (shown once Save has been tapped).
+  const P = parseFloat(principal);
+  const n = parseInt(tenure);
+  const nameError = name.trim() ? '' : 'Give the loan a name';
+  const lenderError = lender.trim() ? '' : 'Which bank or lender?';
+  const principalError = editing || (principal && !isNaN(P) && P > 0) ? '' : 'Enter the loan amount';
+  const tenureError = editing || (tenure && !isNaN(n) && n >= 1) ? '' : 'Enter the tenure in months';
+  const canSave = !nameError && !lenderError && !principalError && !tenureError;
+
   async function handleSubmit() {
-    if (!name.trim())   { setError('Name is required.'); return; }
-    if (!lender.trim()) { setError('Lender name is required.'); return; }
-    const P = parseFloat(principal);
-    if (!principal || isNaN(P) || P <= 0) { setError('Enter valid loan amount.'); return; }
-    const n = parseInt(tenure);
-    if (!tenure || isNaN(n) || n < 1) { setError('Enter tenure in months.'); return; }
+    if (!canSave) { setTried(true); hError(); return; }
 
     setSaving(true);
     setError('');
@@ -112,6 +142,7 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
       } else {
         await apiFetch('/loans', token!, { method: 'POST', body: JSON.stringify(body) });
       }
+      hSuccess();
       onSaved();
     } catch (e: any) {
       setError(e.message ?? 'Something went wrong.');
@@ -121,11 +152,18 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={guard.requestClose}>
       <View style={s.overlay}>
-        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, kb) + 20 }]}>
-          <View style={s.handle} />
-          <Text style={s.title}>{editing ? 'Edit Loan' : 'Add Loan'}</Text>
+        <Animated.View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, kb) + 20 }, drag.sheetStyle]}>
+          {/* Handle + header: drag down to close */}
+          <View {...drag.handlers}>
+            <View style={s.handle} />
+            <View style={s.header}>
+              <Text style={s.title}>{editing ? 'Edit Loan' : 'Add Loan'}</Text>
+              <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textMuted} style={{ marginRight: -10 }} />
+            </View>
+          </View>
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {/* Loan type */}
@@ -150,36 +188,50 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
             {/* Name */}
             <Text style={s.label}>Loan Name</Text>
             <TextInput
-              style={s.input}
+              style={[s.input, tried && !!nameError && s.inputError]}
               placeholder="e.g. SBI Home Loan, HDFC Car"
               placeholderTextColor={c.textMuted}
               value={name}
               onChangeText={setName}
+              returnKeyType={editing ? 'done' : 'next'}
+              submitBehavior={editing ? 'blurAndSubmit' : 'submit'}
+              onSubmitEditing={() => { if (!editing) lenderRef.current?.focus(); }}
             />
+            {tried && !!nameError && <Text style={s.fieldError}>{nameError}</Text>}
 
             {/* Lender */}
             <Text style={s.label}>Lender / Bank</Text>
             <TextInput
-              style={s.input}
+              ref={lenderRef}
+              style={[s.input, tried && !!lenderError && s.inputError]}
               placeholder="e.g. SBI, HDFC, Bajaj"
               placeholderTextColor={c.textMuted}
               value={lender}
               onChangeText={setLender}
               editable={!editing}
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => principalRef.current?.focus()}
             />
+            {tried && !!lenderError && <Text style={s.fieldError}>{lenderError}</Text>}
 
             {!editing && (
               <>
                 {/* Principal */}
                 <Text style={s.label}>Loan Amount (₹)</Text>
                 <TextInput
-                  style={s.input}
+                  ref={principalRef}
+                  style={[s.input, tried && !!principalError && s.inputError]}
                   placeholder="0"
                   placeholderTextColor={c.textMuted}
                   keyboardType="decimal-pad"
                   value={principal}
                   onChangeText={setPrincipal}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => rateRef.current?.focus()}
                 />
+                {tried && !!principalError && <Text style={s.fieldError}>{principalError}</Text>}
 
                 {/* Interest Rate */}
                 <Text style={s.label}>Interest Rate (% per annum)</Text>
@@ -190,18 +242,27 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
                   keyboardType="decimal-pad"
                   value={rate}
                   onChangeText={setRate}
+                  ref={rateRef}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => tenureRef.current?.focus()}
                 />
 
                 {/* Tenure */}
                 <Text style={s.label}>Tenure (months)</Text>
                 <TextInput
-                  style={s.input}
+                  ref={tenureRef}
+                  style={[s.input, tried && !!tenureError && s.inputError]}
                   placeholder="e.g. 180 for 15 years"
                   placeholderTextColor={c.textMuted}
                   keyboardType="number-pad"
                   value={tenure}
                   onChangeText={setTenure}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => emiDayRef.current?.focus()}
                 />
+                {tried && !!tenureError && <Text style={s.fieldError}>{tenureError}</Text>}
 
                 {/* EMI preview */}
                 {emiPreview && (
@@ -220,6 +281,8 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
                   keyboardType="number-pad"
                   value={emiDay}
                   onChangeText={setEmiDay}
+                  ref={emiDayRef}
+                  returnKeyType="done"
                 />
 
                 {/* Start Date */}
@@ -243,16 +306,23 @@ export default function AddLoanSheet({ visible, editing, onClose, onSaved }: Pro
           </ScrollView>
 
           <View style={s.footer}>
-            <TouchableOpacity style={s.cancelBtn} onPress={onClose}>
+            <TouchableOpacity style={s.cancelBtn} onPress={guard.requestClose}>
               <Text style={s.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={s.saveBtn} onPress={handleSubmit} disabled={saving}>
+            <TouchableOpacity
+              style={[s.saveBtn, (saving || !canSave) && { opacity: 0.5 }]}
+              onPress={handleSubmit}
+              disabled={saving}
+              accessibilityState={{ disabled: saving || !canSave }}
+            >
               {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>{editing ? 'Save' : 'Add Loan'}</Text>}
             </TouchableOpacity>
           </View>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
+    {guard.discardAlert}
+    </>
   );
 }
 
@@ -267,7 +337,10 @@ function makeStyles(c: Theme) {
       maxHeight: '92%',
     },
     handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: c.border, alignSelf: 'center', marginBottom: 16 },
-    title: { color: c.text, fontSize: 18, fontWeight: '800', marginBottom: 16 },
+    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+    title: { color: c.text, fontSize: 18, fontWeight: '800' },
+    inputError: { borderColor: c.danger },
+    fieldError: { color: c.danger, fontSize: 12, marginTop: 5, marginLeft: 2 },
     label: { color: c.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 12 },
     input: {
       backgroundColor: c.bg,

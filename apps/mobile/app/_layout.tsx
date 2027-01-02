@@ -291,7 +291,7 @@ function WidgetSync() {
     soon();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') { sendHabitTaps(); soon(); }
-      else if (state === 'background') refreshWidgets(getToken, { force: ['today', 'habits'] });
+      else if (state === 'background') refreshWidgets(getToken, { force: ['today', 'habits', 'notes'] });
     });
     return () => { clearTimeout(timer); sub.remove(); };
   }, [isLoaded, isSignedIn, getToken, qc]);

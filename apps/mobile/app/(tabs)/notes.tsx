@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
 import {
@@ -14,6 +15,12 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { apiFetch } from '@/lib/api';
 import AppAlert from '@/components/AppAlert';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
+import { useUndoDelete } from '@/hooks/useUndoDelete';
+import { useToast } from '@/context/ToastContext';
+import { refreshWidgets } from '@/widgets/refresh';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 
@@ -335,12 +342,15 @@ function NoteSheet({
   const [uploading, setUploading] = useState(false);
   const [lockModal, setLockModal] = useState<null | 'set' | 'remove'>(null);
   const [alertInfo, setAlertInfo] = useState<{ title: string; msg: string } | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [discardConfirm, setDiscardConfirm] = useState(false);
+  // What the editor opened with, to tell whether closing would lose edits.
+  const [initialSnap, setInitialSnap] = useState('');
 
   const isLocked = note?.isLocked ?? false;
 
   useEffect(() => {
     if (visible) {
+      const rem = note?.reminderAt ? new Date(note.reminderAt) : null;
       setTitle(note?.title ?? '');
       setContent(note?.content ?? '');
       setColor(note?.color ?? 'white');
@@ -348,9 +358,19 @@ function NoteSheet({
       setTagInput('');
       setImages(note?.images ?? []);
       setPreview(false);
-      setReminderAt(note?.reminderAt ? new Date(note.reminderAt) : null);
+      setReminderAt(rem);
+      setInitialSnap(noteSnapshot(note?.title ?? '', note?.content ?? '', note?.color ?? 'white', note?.tags ?? [], rem));
     }
   }, [visible, note]);
+
+  const dirty = visible && noteSnapshot(title, content, color, tags, reminderAt) !== initialSnap;
+
+  // Backdrop / ✕ / back button: never silently throw away edits.
+  function requestClose() {
+    if (saving) return;
+    if (dirty) setDiscardConfirm(true);
+    else onClose();
+  }
 
   function addTag() {
     const t = tagInput.trim().toLowerCase();
@@ -412,8 +432,8 @@ function NoteSheet({
     onClose();
   }
 
+  // No confirm dialog: the list hides the note and offers Undo (see NotesScreen).
   async function handleDeleteConfirm() {
-    setDeleteConfirm(false);
     try {
       await onDelete?.();
       onClose();
@@ -478,9 +498,13 @@ function NoteSheet({
 
   async function handleDeleteImage(imageId: string) {
     if (!note?.id) return;
-    const token = await getToken();
-    await apiFetch(`/notes/${note.id}/images/${imageId}`, token!, { method: 'DELETE' });
-    setImages(prev => prev.filter(i => i.id !== imageId));
+    try {
+      const token = await getToken();
+      await apiFetch(`/notes/${note.id}/images/${imageId}`, token!, { method: 'DELETE' });
+      setImages(prev => prev.filter(i => i.id !== imageId));
+    } catch (err: any) {
+      setAlertInfo({ title: 'Couldn’t remove image', msg: err?.message ?? 'Check your connection and try again.' });
+    }
   }
 
   const bgColor = COLOR_MAP[color] ?? '#ffffff';
@@ -488,9 +512,9 @@ function NoteSheet({
 
   return (
     <>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal visible={visible} animationType="slide" transparent onRequestClose={requestClose}>
         <View style={styles.modalRoot}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={requestClose} accessibilityLabel="Close note" />
           <View
             style={[
               styles.sheet,
@@ -527,9 +551,7 @@ function NoteSheet({
               <TouchableOpacity onPress={() => setPreview(p => !p)} style={styles.previewBtn}>
                 <Text style={styles.previewBtnText}>{preview ? '✏️ Edit' : '👁 Preview'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={onClose}>
-                <Text style={styles.closeBtn}>✕</Text>
-              </TouchableOpacity>
+              <IconButton icon="✕" label="Close note" color={INK_MUTED} onPress={requestClose} />
             </View>
 
             <ScrollView
@@ -682,7 +704,7 @@ function NoteSheet({
               <View style={styles.sheetActions}>
                 {onDelete && (
                   <TouchableOpacity
-                    onPress={() => setDeleteConfirm(true)}
+                    onPress={handleDeleteConfirm}
                     style={styles.deleteBtn}
                   >
                     <Text style={styles.deleteBtnText}>🗑️ Delete</Text>
@@ -728,16 +750,17 @@ function NoteSheet({
         onDismiss={() => setShowReminderPicker(false)}
       />
 
-      {/* Delete confirmation — wired to actually run the delete */}
+      {/* Closing with unsaved edits */}
       <AppAlert
-        visible={deleteConfirm}
-        title="Delete Note"
-        message="Are you sure? This cannot be undone."
-        icon="🗑️"
-        confirmLabel="Delete"
+        visible={discardConfirm}
+        title="Discard changes?"
+        message="This note has unsaved changes. Keep editing, or discard to close without saving."
+        icon="📝"
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
         confirmDestructive
-        onClose={() => setDeleteConfirm(false)}
-        onConfirm={handleDeleteConfirm}
+        onClose={() => setDiscardConfirm(false)}
+        onConfirm={onClose}
       />
 
       {/* Modern in-app alert */}
@@ -753,6 +776,38 @@ function NoteSheet({
 
 // ─── Main Screen ────────────────────────────────────────────────────────────────
 
+function noteSnapshot(title: string, content: string, color: string, tags: string[], reminderAt: Date | null) {
+  return JSON.stringify([title.trim(), content, color, tags, reminderAt ? reminderAt.getTime() : null]);
+}
+
+// Rough rendered height of a note card, to balance the two masonry columns.
+function estimateNoteHeight(n: Note) {
+  let h = 28; // padding
+  if (n.isPinned) h += 14;
+  if (n.isLocked) h += 34;
+  if (n.title) h += 22;
+  if (!n.isLocked && n.content) {
+    const lines = n.content.split('\n').reduce((sum, l) => sum + Math.max(1, Math.ceil(l.length / 22)), 0);
+    h += Math.min(lines, 6) * 18;
+  }
+  if (n.images.length) h += 88;
+  if (n.tags.length) h += 20;
+  if (n.reminderAt) h += 18;
+  return h;
+}
+
+// Greedy split: each note goes into the currently shorter column (keeps order top-down).
+function splitColumns(list: Note[]): [Note[], Note[]] {
+  const cols: [Note[], Note[]] = [[], []];
+  const heights = [0, 0];
+  for (const n of list) {
+    const i = heights[0] <= heights[1] ? 0 : 1;
+    cols[i].push(n);
+    heights[i] += estimateNoteHeight(n) + 10;
+  }
+  return cols;
+}
+
 // Debounce a changing value — waits `delay` ms after the last change before
 // propagating, so typing in search doesn't fire an API call per keystroke.
 function useDebounce<T>(value: T, delay: number): T {
@@ -766,6 +821,9 @@ function useDebounce<T>(value: T, delay: number): T {
 
 export default function NotesScreen() {
   const { getToken } = useAuth();
+  const toast = useToast();
+  // velora://notes?open=<id> (from the Notes widget) opens that note.
+  const { open: openParam } = useLocalSearchParams<{ open?: string }>();
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const queryClient = useQueryClient();
@@ -801,9 +859,11 @@ export default function NotesScreen() {
   function invalidate() {
     queryClient.invalidateQueries({ queryKey: ['notes'] });
     queryClient.invalidateQueries({ queryKey: ['note-tags'] });
+    // Keep the home-screen Notes widget in step with every change.
+    refreshWidgets(getToken, { force: ['notes'] });
   }
 
-  const { data: notes = [], isLoading, isFetching } = useQuery({
+  const { data: notesData, isLoading, isError, isRefetching, refetch } = useQuery({
     queryKey: ['notes', search, activeTag, showArchived],
     queryFn: async () => {
       const token = await getToken();
@@ -842,12 +902,21 @@ export default function NotesScreen() {
     return saved;
   }
 
+  // Delete with Undo: the note disappears at once; the server delete (and the
+  // reminder cancel) only happen when the Undo window closes.
+  const { hidden, remove } = useUndoDelete<Note>({
+    describe: n => n.title || 'note',
+    commit: async n => {
+      const token = await getToken();
+      await apiFetch(`/notes/${n.id}`, token!, { method: 'DELETE' });
+      await cancelLocalNotification(n.id).catch(() => {});
+      invalidate();
+    },
+  });
+
   async function handleDelete() {
     if (!editNote || editNote === 'new') return;
-    const token = await getToken();
-    await apiFetch(`/notes/${editNote.id}`, token!, { method: 'DELETE' });
-    if (editNote.id) await cancelLocalNotification(editNote.id);
-    invalidate();
+    remove(editNote, editNote.title ? `Deleted “${editNote.title}”` : 'Note deleted');
   }
 
   async function togglePin(note: Note) {
@@ -858,8 +927,31 @@ export default function NotesScreen() {
     invalidate();
   }
 
+  const notes = useMemo(() => (notesData ?? []).filter(n => !hidden.has(n.id)), [notesData, hidden]);
+
+  // A note tapped on the widget: open it once the list is loaded (locked notes
+  // ask for their password as usual), then clear the link so it fires once.
+  useEffect(() => {
+    if (!openParam || !notesData) return;
+    const note = notesData.find(n => n.id === openParam);
+    if (!note && (searchInput || activeTag || showArchived)) {
+      // A search, tag or the archive is showing — go back to all notes and try again.
+      // One-off reaction to an incoming widget link, not derived state.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSearch(''); setActiveTag(''); setShowArchived(false);
+      return;
+    }
+    router.setParams({ open: undefined });
+    if (note) handleNotePress(note);
+    else toast.show('That note was deleted or archived.', { type: 'info' });
+  }, [openParam, notesData]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = notes.filter(n => n.isPinned);
   const others = notes.filter(n => !n.isPinned);
+  const [pinA, pinB] = splitColumns(pinned);
+  const [othA, othB] = splitColumns(others);
+  const refreshControl = (
+    <RefreshControl refreshing={isRefetching && !isLoading} onRefresh={() => { refetch(); queryClient.invalidateQueries({ queryKey: ['note-tags'] }); }} tintColor={c.textMuted} />
+  );
 
   function renderNote(note: Note) {
     const bg = COLOR_MAP[note.color] ?? '#ffffff';
@@ -943,9 +1035,7 @@ export default function NotesScreen() {
           style={styles.searchInput}
         />
         {searchInput.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')}>
-            <Text style={{ color: c.textFaint, fontSize: 14 }}>✕</Text>
-          </TouchableOpacity>
+          <IconButton icon="✕" label="Clear search" size={14} color={c.textFaint} style={{ marginVertical: -12, marginRight: -10 }} onPress={() => setSearch('')} />
         )}
       </View>
 
@@ -977,28 +1067,34 @@ export default function NotesScreen() {
 
       {/* Notes grid */}
       {isLoading ? (
-        <ActivityIndicator style={{ marginTop: 48 }} color={c.primary} />
+        <SkeletonList count={4} />
+      ) : isError && !notesData ? (
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }} refreshControl={refreshControl}>
+          <ErrorState what="your notes" onRetry={() => refetch()} />
+        </ScrollView>
       ) : notes.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyIcon}>📝</Text>
-          <Text style={styles.emptyText}>
-            {showArchived ? 'No archived notes.' : search ? 'No notes match your search.' : 'No notes yet.'}
-          </Text>
-          {!showArchived && !search && (
-            <Text style={styles.emptyHint}>Tap + to create your first note.</Text>
-          )}
-        </View>
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }} refreshControl={refreshControl}>
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyIcon}>📝</Text>
+            <Text style={styles.emptyText}>
+              {showArchived ? 'No archived notes.' : search ? 'No notes match your search.' : 'No notes yet.'}
+            </Text>
+            {!showArchived && !search && (
+              <Text style={styles.emptyHint}>Tap + to create your first note.</Text>
+            )}
+          </View>
+        </ScrollView>
       ) : (
         <ScrollView
           contentContainerStyle={styles.grid}
-          refreshControl={<RefreshControl refreshing={isFetching} onRefresh={invalidate} />}
+          refreshControl={refreshControl}
         >
           {pinned.length > 0 && (
             <>
               <Text style={styles.sectionLabel}>📌 PINNED</Text>
               <View style={styles.columns}>
-                <View style={styles.column}>{pinned.filter((_, i) => i % 2 === 0).map(renderNote)}</View>
-                <View style={styles.column}>{pinned.filter((_, i) => i % 2 === 1).map(renderNote)}</View>
+                <View style={styles.column}>{pinA.map(renderNote)}</View>
+                <View style={styles.column}>{pinB.map(renderNote)}</View>
               </View>
             </>
           )}
@@ -1006,8 +1102,8 @@ export default function NotesScreen() {
             <>
               {pinned.length > 0 && <Text style={styles.sectionLabel}>OTHERS</Text>}
               <View style={styles.columns}>
-                <View style={styles.column}>{others.filter((_, i) => i % 2 === 0).map(renderNote)}</View>
-                <View style={styles.column}>{others.filter((_, i) => i % 2 === 1).map(renderNote)}</View>
+                <View style={styles.column}>{othA.map(renderNote)}</View>
+                <View style={styles.column}>{othB.map(renderNote)}</View>
               </View>
             </>
           )}
@@ -1015,7 +1111,7 @@ export default function NotesScreen() {
       )}
 
       {/* FAB */}
-      <TouchableOpacity style={styles.fab} onPress={() => setEditNote('new')}>
+      <TouchableOpacity style={styles.fab} onPress={() => setEditNote('new')} accessibilityRole="button" accessibilityLabel="Add note">
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
     </SafeAreaView>
@@ -1066,7 +1162,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   archiveRow: { paddingHorizontal: 14, marginBottom: 4 },
   archiveToggle: { fontSize: 12, color: c.textMuted },
 
-  grid: { padding: 10, paddingBottom: 100 },
+  grid: { padding: 10, paddingBottom: 88 },
   sectionLabel: { fontSize: 11, fontWeight: '700', color: c.textFaint, letterSpacing: 1, marginBottom: 8, marginLeft: 4 },
   columns: { flexDirection: 'row', gap: 10 },
   column: { flex: 1 },
@@ -1076,12 +1172,12 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     borderWidth: 1, borderColor: 'rgba(0,0,0,0.06)',
     shadowColor: '#000', shadowOpacity: 0.04, shadowRadius: 4, shadowOffset: { width: 0, height: 1 },
   },
-  pinnedIndicator: { fontSize: 10, marginBottom: 2 },
+  pinnedIndicator: { fontSize: 11, marginBottom: 2 },
   cardTitle: { fontSize: 14, fontWeight: '700', color: '#111827', marginBottom: 4 },
   cardContent: { fontSize: 12, color: '#374151', lineHeight: 18 },
   cardImage: { width: '100%', height: 80, borderRadius: 8, marginTop: 8, resizeMode: 'cover' },
-  cardTags: { fontSize: 10, color: '#9ca3af', marginTop: 6 },
-  cardReminder: { fontSize: 10, color: '#d97706', marginTop: 4 },
+  cardTags: { fontSize: 11, color: '#9ca3af', marginTop: 6 },
+  cardReminder: { fontSize: 11, color: '#d97706', marginTop: 4 },
 
   emptyContainer: { flex: 1, alignItems: 'center', paddingTop: 80 },
   emptyIcon: { fontSize: 40, marginBottom: 12 },
@@ -1089,7 +1185,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   emptyHint: { fontSize: 13, color: c.textFaint, marginTop: 6 },
 
   fab: {
-    position: 'absolute', bottom: 104, right: 20,
+    position: 'absolute', bottom: 20, right: 20,
     width: 52, height: 52, borderRadius: 26,
     backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center',
     shadowColor: c.primary, shadowOffset: { width: 0, height: 4 },
@@ -1108,8 +1204,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   sheetHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 8 },
   sheetTitle: { flex: 1, fontSize: 18, fontWeight: '700', color: INK },
   previewBtn: { borderWidth: 1, borderColor: INK_BORDER, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
-  previewBtnText: { fontSize: 11, color: INK_MUTED },
-  closeBtn: { fontSize: 18, color: INK_MUTED, padding: 4 },
+  previewBtnText: { fontSize: 12, color: INK_MUTED },
   previewContainer: { minHeight: 120, marginBottom: 12 },
   emptyPreview: { color: INK_FAINT, fontSize: 14 },
   contentInput: {
@@ -1154,7 +1249,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   saveBtn: { backgroundColor: '#1f2937', borderRadius: 12, paddingHorizontal: 24, paddingVertical: 10, marginLeft: 'auto' },
   saveBtnText: { color: '#ffffff', fontSize: 14, fontWeight: '700' },
 
-  cardLockBadge: { fontSize: 10, color: '#9ca3af', marginBottom: 2 },
+  cardLockBadge: { fontSize: 11, color: '#9ca3af', marginBottom: 2 },
 });
 
 // ─── Password modal styles ───────────────────────────────────────────────────────
@@ -1190,7 +1285,7 @@ const makeDtStyles = (c: Theme) => StyleSheet.create({
   title: { fontSize: 17, fontWeight: '700', color: c.text, textAlign: 'center', marginBottom: 24 },
   row: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 8 },
   spinField: { alignItems: 'center', flex: 1 },
-  spinLabel: { fontSize: 10, fontWeight: '700', color: c.textFaint, letterSpacing: 0.8, marginBottom: 6, textTransform: 'uppercase' },
+  spinLabel: { fontSize: 11, fontWeight: '700', color: c.textFaint, letterSpacing: 0.8, marginBottom: 6, textTransform: 'uppercase' },
   spinBtn: { paddingVertical: 6, paddingHorizontal: 16 },
   spinArrow: { fontSize: 18, color: c.primary, fontWeight: '700' },
   spinValue: { fontSize: 22, fontWeight: '700', color: c.text, textAlign: 'center', minWidth: 52, paddingVertical: 6 },

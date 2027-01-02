@@ -400,9 +400,9 @@ export default function ImportScreen() {
                 <Text style={{ color: c.textMuted, fontSize: 13, marginTop: 4 }}>{importResult.message}</Text>
               </View>
               <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-                <StatBadge value={importResult.imported} label="Imported" bg="#dcfce7" text="#15803d" />
-                <StatBadge value={importResult.skipped} label="Existed" bg="#fef9c3" text="#a16207" />
-                <StatBadge value={importResult.failed} label="Failed" bg="#fee2e2" text="#b91c1c" />
+                <StatBadge value={importResult.imported} label="Imported" tone={c.successDeep} />
+                <StatBadge value={importResult.skipped} label="Existed" tone={c.orange} />
+                <StatBadge value={importResult.failed} label="Failed" tone={c.danger} />
               </View>
               <TouchableOpacity
                 onPress={() => { setImportStatus('idle'); setImportResult(null); }}
@@ -481,9 +481,9 @@ export default function ImportScreen() {
                 <Text style={{ color: c.textMuted, fontSize: 13, marginTop: 4 }}>{stmtResult.message}</Text>
               </View>
               <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-                <StatBadge value={stmtResult.imported} label="Imported" bg="#dcfce7" text="#15803d" />
-                <StatBadge value={stmtResult.skipped} label="Existed" bg="#fef9c3" text="#a16207" />
-                <StatBadge value={stmtResult.failed} label="Failed" bg="#fee2e2" text="#b91c1c" />
+                <StatBadge value={stmtResult.imported} label="Imported" tone={c.successDeep} />
+                <StatBadge value={stmtResult.skipped} label="Existed" tone={c.orange} />
+                <StatBadge value={stmtResult.failed} label="Failed" tone={c.danger} />
               </View>
               <SkippedStatementRows
                 key={stmtSkippedKey}
@@ -527,24 +527,24 @@ export default function ImportScreen() {
               <Text style={{ color: c.textMuted, fontSize: 12, marginTop: 2 }}>Import IOB, TMB and other bank transactions from SMS</Text>
             </View>
             {Platform.OS !== 'android' && (
-              <View style={{ backgroundColor: '#fef3c7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 100 }}>
-                <Text style={{ fontSize: 10, color: '#92400e', fontWeight: '700' }}>ANDROID</Text>
+              <View style={{ backgroundColor: c.warning + '26', borderWidth: 1, borderColor: c.warning + '66', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 100 }}>
+                <Text style={{ fontSize: 11, color: c.text, fontWeight: '700' }}>ANDROID</Text>
               </View>
             )}
           </View>
 
           {Platform.OS !== 'android' ? (
-            <View style={{ backgroundColor: '#fef9c3', borderRadius: 12, padding: 12 }}>
-              <Text style={{ fontSize: 12, color: '#92400e', textAlign: 'center' }}>
+            <View style={{ backgroundColor: c.warning + '1f', borderWidth: 1, borderColor: c.warning + '55', borderRadius: 12, padding: 12 }}>
+              <Text style={{ fontSize: 12, color: c.text, textAlign: 'center' }}>
                 SMS reading is only available on Android devices.
               </Text>
             </View>
           ) : (
             <>
               {IS_EXPO_GO && (
-                <View style={{ backgroundColor: '#fef3c7', borderRadius: 12, padding: 12, marginBottom: 16, borderWidth: 1, borderColor: '#fcd34d' }}>
-                  <Text style={{ fontWeight: '700', color: '#92400e', fontSize: 13, marginBottom: 4 }}>Requires Development Build</Text>
-                  <Text style={{ color: '#92400e', fontSize: 12, lineHeight: 18 }}>
+                <View style={{ backgroundColor: c.warning + '1f', borderRadius: 12, padding: 12, marginBottom: 16, borderWidth: 1, borderColor: c.warning + '66' }}>
+                  <Text style={{ fontWeight: '700', color: c.text, fontSize: 13, marginBottom: 4 }}>⚠️ Requires Development Build</Text>
+                  <Text style={{ color: c.textMuted, fontSize: 12, lineHeight: 18 }}>
                     You're running in Expo Go. SMS sync uses a native library that isn't available here.
                     Install the dev build (.apk) on your device to use this feature.
                   </Text>
@@ -592,9 +592,9 @@ export default function ImportScreen() {
                     )}
                   </View>
                   <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-                    <StatBadge value={smsResult.imported} label="Imported" bg="#dcfce7" text="#15803d" />
-                    <StatBadge value={smsResult.skipped} label="Existed" bg="#fef9c3" text="#a16207" />
-                    <StatBadge value={smsResult.failed} label="Failed" bg="#fee2e2" text="#b91c1c" />
+                    <StatBadge value={smsResult.imported} label="Imported" tone={c.successDeep} />
+                    <StatBadge value={smsResult.skipped} label="Existed" tone={c.orange} />
+                    <StatBadge value={smsResult.failed} label="Failed" tone={c.danger} />
                   </View>
                   {smsResult.importedIds.length > 0 && (
                     <TouchableOpacity
@@ -683,7 +683,7 @@ export default function ImportScreen() {
         animationType="fade"
         onRequestClose={() => { if (!pwSubmitting) { setPwPrompt(false); setStmtStatus('idle'); setPendingFile(null); } }}
       >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', paddingHorizontal: 28 }}>
+        <View style={{ flex: 1, backgroundColor: c.overlay, justifyContent: 'center', paddingHorizontal: 28 }}>
           <View style={{ backgroundColor: c.card, borderRadius: 20, padding: 20 }}>
             <Text style={{ fontSize: 34, textAlign: 'center', marginBottom: 6 }}>🔒</Text>
             <Text style={{ fontSize: 17, fontWeight: '800', color: c.text, textAlign: 'center' }}>
@@ -742,11 +742,14 @@ export default function ImportScreen() {
   );
 }
 
-function StatBadge({ value, label, bg, text }: { value: number; label: string; bg: string; text: string }) {
+// A tinted (not pastel) badge so it reads well in dark mode too: low-alpha
+// fill + border of the tone, the number in the tone, the label in muted text.
+function StatBadge({ value, label, tone }: { value: number; label: string; tone: string }) {
+  const { theme: c } = useTheme();
   return (
-    <View style={{ flex: 1, backgroundColor: bg, borderRadius: 12, padding: 12, alignItems: 'center' }}>
-      <Text style={{ fontWeight: '800', fontSize: 20, color: text }}>{value}</Text>
-      <Text style={{ fontSize: 11, color: text, marginTop: 2 }}>{label}</Text>
+    <View style={{ flex: 1, backgroundColor: tone + '1f', borderWidth: 1, borderColor: tone + '40', borderRadius: 12, padding: 12, alignItems: 'center' }}>
+      <Text style={{ fontWeight: '800', fontSize: 20, color: tone }}>{value}</Text>
+      <Text style={{ fontSize: 12, color: c.textMuted, marginTop: 2, fontWeight: '600' }}>{label}</Text>
     </View>
   );
 }

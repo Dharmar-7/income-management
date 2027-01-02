@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import {
-  Modal, View, Text, TextInput, TouchableOpacity,
+  Animated, Modal, View, Text, TextInput, TouchableOpacity,
   ScrollView, ActivityIndicator, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,8 @@ import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import DatePickerField from '@/components/DatePickerField';
 import { useTheme } from '@/context/ThemeContext';
 import SlowSaveHint from '@/components/SlowSaveHint';
+import IconButton from '@/components/IconButton';
+import { useSheetDrag } from '@/lib/useSheetDrag';
 import type { Theme } from '@/lib/theme';
 
 interface RecentTx {
@@ -52,6 +54,7 @@ export default function SettlementLegSheet({ visible, settlementId, kind, direct
   const kb = useKeyboardHeight();
   const { theme: c } = useTheme();
   const s = useMemo(() => makeStyles(c), [c]);
+  const drag = useSheetDrag(visible, onClose);
 
   const [amount, setAmount] = useState('');
   const [occurredAt, setOccurredAt] = useState(new Date().toISOString());
@@ -117,9 +120,14 @@ export default function SettlementLegSheet({ visible, settlementId, kind, direct
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.overlay}>
-        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, kb) + 20 }]}>
-          <View style={s.handle} />
-          <Text style={s.title}>{title}</Text>
+        <Animated.View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, kb) + 20 }, drag.sheetStyle]}>
+          <View {...drag.handlers}>
+            <View style={s.handle} />
+            <View style={s.titleRow}>
+              <Text style={[s.title, { flex: 1 }]}>{title}</Text>
+              <IconButton icon="✕" label="Close" onPress={onClose} color={c.textMuted} style={{ marginRight: -10, marginTop: -10 }} />
+            </View>
+          </View>
           <Text style={s.subtitle}>
             {isReturn
               ? 'Money coming back. Link the real transaction so it stays out of your income/expense.'
@@ -154,7 +162,7 @@ export default function SettlementLegSheet({ visible, settlementId, kind, direct
 
             <Text style={s.label}>Link to transaction (optional)</Text>
             {linkedTx ? (
-              <TouchableOpacity style={s.linkedChip} onPress={() => setLinkedTxId(null)}>
+              <TouchableOpacity style={s.linkedChip} onPress={() => setLinkedTxId(null)} accessibilityRole="button" accessibilityLabel={`Unlink ${linkedTx.merchant}`}>
                 <Text style={s.linkedText} numberOfLines={1}>🔗 {linkedTx.merchant} · {formatINR(linkedTx.amount)}</Text>
                 <Text style={s.linkedRemove}>✕</Text>
               </TouchableOpacity>
@@ -198,7 +206,7 @@ export default function SettlementLegSheet({ visible, settlementId, kind, direct
             </TouchableOpacity>
           </View>
           {saving && <SlowSaveHint />}
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -209,6 +217,7 @@ function makeStyles(c: Theme) {
     overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
     sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '90%' },
     handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: c.border, alignSelf: 'center', marginBottom: 16 },
+    titleRow: { flexDirection: 'row', alignItems: 'flex-start' },
     title: { color: c.text, fontSize: 18, fontWeight: '800' },
     subtitle: { color: c.textMuted, fontSize: 12, lineHeight: 17, marginTop: 4, marginBottom: 4 },
     label: { color: c.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 12 },

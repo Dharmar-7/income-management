@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Animated,
   Modal,
   View,
   Text,
@@ -13,6 +14,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { hSelect } from '@/lib/haptics';
+import IconButton from '@/components/IconButton';
+import { useSheetDrag } from '@/lib/useSheetDrag';
 import type { Theme } from '@/lib/theme';
 import { matchingNames, type CleanupGroup, type FixBody } from '@/lib/cleanup';
 
@@ -34,6 +37,7 @@ interface Props {
 export default function FixNameSheet({ target, categories, allGroups, onClose, onSave }: Props) {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
+  const drag = useSheetDrag(true, onClose); // mounted only while open
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
 
@@ -94,10 +98,11 @@ export default function FixNameSheet({ target, categories, allGroups, onClose, o
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.modalRoot}>
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-        <View style={[styles.sheet, {
+        <Animated.View style={[styles.sheet, {
           paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24),
           marginBottom: keyboardHeight,
-        }]}>
+        }, drag.sheetStyle]}>
+          <View {...drag.handlers}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
@@ -106,9 +111,8 @@ export default function FixNameSheet({ target, categories, allGroups, onClose, o
                 {count} entr{count === 1 ? 'y' : 'ies'} will change{scoped ? '' : ' — every entry with this name'}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Close">
-              <Text style={styles.closeBtn}>✕</Text>
-            </TouchableOpacity>
+            <IconButton icon="✕" label="Close" onPress={onClose} color={c.textFaint} style={{ marginRight: -10 }} />
+          </View>
           </View>
 
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -189,7 +193,7 @@ export default function FixNameSheet({ target, categories, allGroups, onClose, o
               ? <ActivityIndicator color={c.onColor} />
               : <Text style={styles.saveText}>{canSave ? `Fix ${count} entr${count === 1 ? 'y' : 'ies'}` : 'Type a name or pick a category'}</Text>}
           </TouchableOpacity>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -206,7 +210,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 16 },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
   sub: { fontSize: 12.5, color: c.textMuted, marginTop: 3 },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
   label: { fontSize: 12, fontWeight: '600', color: c.textMuted, marginBottom: 6 },
   input: {
     borderWidth: 1, borderColor: c.inputBorder, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12,

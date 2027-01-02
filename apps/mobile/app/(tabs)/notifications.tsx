@@ -1,9 +1,12 @@
 import { useMemo } from 'react';
-import { View, Text, Switch, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, Switch, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 import { useNotificationPrefs } from '@/lib/notificationsPrefs';
+import ErrorState from '@/components/ErrorState';
+import { SkeletonCard } from '@/components/Skeleton';
 
 const NEWS_CATS: { key: string; label: string; icon: string }[] = [
   { key: 'markets', label: 'Markets & Business', icon: '📈' },
@@ -15,6 +18,10 @@ export default function NotificationsScreen() {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { prefs, loading, update } = useNotificationPrefs();
+  const qc = useQueryClient();
+  // The prefs hook doesn't expose isError: not loading and still no data = the load failed.
+  // Showing the default switch positions then would misreport what's actually on.
+  const failed = !loading && !prefs;
 
   // Empty newsCategories means "all", so show all selected in that case.
   const selected = new Set(prefs?.newsCategories?.length ? prefs.newsCategories : NEWS_CATS.map(x => x.key));
@@ -37,7 +44,11 @@ export default function NotificationsScreen() {
         </Text>
 
         {loading && !prefs ? (
-          <ActivityIndicator color={c.primary} style={{ marginTop: 24 }} />
+          <View style={{ gap: 10 }}>{[1, 2, 3].map(i => <SkeletonCard key={i} />)}</View>
+        ) : failed ? (
+          <View style={styles.card}>
+            <ErrorState what="your alert settings" onRetry={() => qc.invalidateQueries({ queryKey: ['notifPrefs'] })} />
+          </View>
         ) : (
           <>
             {/* Job alerts */}

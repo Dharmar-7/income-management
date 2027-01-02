@@ -3,15 +3,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, RefreshControl,
+  StyleSheet, RefreshControl, ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { apiFetch } from '@/lib/api';
 import AddLoanSheet from '@/components/AddLoanSheet';
-import AppAlert from '@/components/AppAlert';
 import TransactionPickerSheet, { type PickerTx } from '@/components/TransactionPickerSheet';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { useToast } from '@/context/ToastContext';
+import { hError, hSuccess } from '@/lib/haptics';
+import { useUndoDelete } from '@/hooks/useUndoDelete';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -59,8 +64,18 @@ const LOAN_META: Record<LoanType, { label: string; icon: string }> = {
   OTHER:            { label: 'Other',            icon: '📋' },
 };
 
+// Whole LOCAL days from today to the EMI's due day (negative = overdue), so an
+// EMI due today is "Due today", not overdue from the morning of its due day.
+function emiDayDiff(dateStr: string) {
+  const d = new Date(dateStr);
+  const due = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.round((due - today) / 86400000);
+}
+
 function daysUntilEmi(dateStr: string) {
-  const diff = Math.ceil((new Date(dateStr).getTime() - Date.now()) / 86400000);
+  const diff = emiDayDiff(dateStr);
   if (diff === 0) return 'Due today!';
   if (diff === 1) return 'Due tomorrow';
   if (diff < 0)   return `Overdue ${Math.abs(diff)}d`;
@@ -74,17 +89,16 @@ export default function LoansScreen() {
   const qc = useQueryClient();
   const { theme: c } = useTheme();
   const s = useMemo(() => makeStyles(c), [c]);
+  const toast = useToast();
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<LoanItem | null>(null);
   const [payingLoan, setPayingLoan] = useState<LoanItem | null>(null);
-  const [alertData, setAlertData] = useState<{
-    title: string; message: string; icon?: string;
-    confirmLabel?: string; confirmDestructive?: boolean;
-    onConfirm?: () => void;
-  } | null>(null);
+  // Loans whose EMI is being recorded right now — their Pay button is disabled
+  // so a second tap can't record the same EMI twice.
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
 
-  const { data, isLoading, refetch } = useQuery<LoanItem[]>({
+  const { data, isLoading, isError, isRefetching, refetch } = useQuery<LoanItem[]>({
     queryKey: ['loans'],
     queryFn: async () => {
       const token = await getToken();
@@ -99,25 +113,31 @@ export default function LoansScreen() {
   }
 
   // Show what happened after paying so the user knows it wasn't double-counted.
-  function showPayResult(linkResult?: { transactionId: string | null; autoCreated: boolean }) {
+  function showPayResult(loan: LoanItem, linkResult?: { transactionId: string | null; autoCreated: boolean }) {
     const linked = linkResult && linkResult.transactionId && !linkResult.autoCreated;
-    setAlertData({
-      title: linked ? 'Linked ✅' : 'EMI Recorded',
-      icon: linked ? '🔗' : '💳',
-      message: linked
-        ? 'Matched to your existing bank transaction — no duplicate created.'
-        : 'Recorded as a new transaction (no matching bank transaction found).',
-    });
+    hSuccess();
+    toast.show(linked
+      ? `${loan.name} EMI linked to your bank transaction — no duplicate`
+      : `${loan.name} EMI recorded as a new transaction`, { duration: 3500 });
   }
 
   async function payEmi(loan: LoanItem, transactionId?: string | null) {
-    const token = await getToken();
-    const res = await apiFetch<{ linkResult?: { transactionId: string | null; autoCreated: boolean } }>(
-      `/loans/${loan.id}/pay`, token!,
-      { method: 'POST', body: JSON.stringify(transactionId ? { transactionId } : {}) },
-    );
-    invalidatePay();
-    showPayResult(res.linkResult);
+    if (busyIds.has(loan.id)) return;
+    setBusyIds(b => new Set(b).add(loan.id));
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ linkResult?: { transactionId: string | null; autoCreated: boolean } }>(
+        `/loans/${loan.id}/pay`, token!,
+        { method: 'POST', body: JSON.stringify(transactionId ? { transactionId } : {}) },
+      );
+      invalidatePay();
+      showPayResult(loan, res.linkResult);
+    } catch {
+      hError();
+      toast.show(`Couldn’t record the ${loan.name} EMI — try again`, { type: 'error' });
+    } finally {
+      setBusyIds(b => { const n = new Set(b); n.delete(loan.id); return n; });
+    }
   }
 
   // Opens the transaction picker so the user links this EMI to its bank debit
@@ -126,22 +146,23 @@ export default function LoansScreen() {
     setPayingLoan(loan);
   }
 
-  async function handleDelete(loan: LoanItem) {
-    setAlertData({
-      title: 'Delete Loan',
-      message: `Delete "${loan.name}"? All payment history will be lost.`,
-      icon: '🗑️',
-      confirmLabel: 'Delete',
-      confirmDestructive: true,
-      onConfirm: async () => {
-        const token = await getToken();
-        await apiFetch(`/loans/${loan.id}`, token!, { method: 'DELETE' });
-        qc.invalidateQueries({ queryKey: ['loans'] });
-      },
-    });
+  // Delete with Undo: the loan disappears at once and is only deleted on the
+  // server when the Undo window closes.
+  const { hidden, remove } = useUndoDelete<LoanItem>({
+    describe: l => l.name,
+    commit: async loan => {
+      const token = await getToken();
+      await apiFetch(`/loans/${loan.id}`, token!, { method: 'DELETE' });
+      qc.invalidateQueries({ queryKey: ['loans'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+
+  function handleDelete(loan: LoanItem) {
+    remove(loan);
   }
 
-  const loans = data ?? [];
+  const loans = (data ?? []).filter(l => !hidden.has(l.id));
   const activeLoans = loans.filter(l => l.isActive);
   const totalOutstanding = activeLoans.reduce((s, l) => s + l.outstandingBalance, 0);
   const totalMonthlyEmi  = activeLoans.reduce((s, l) => s + l.emiAmount, 0);
@@ -150,16 +171,19 @@ export default function LoansScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['left', 'right']}>
       <ScrollView
         contentContainerStyle={s.scroll}
-        refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={c.textMuted} />}
+        refreshControl={<RefreshControl refreshing={isRefetching && !isLoading} onRefresh={refetch} tintColor={c.textMuted} />}
       >
+        {isLoading ? <SkeletonList count={3} /> : isError && !data ? (
+          <ErrorState what="your loans" onRetry={refetch} />
+        ) : (<>
         {/* Summary cards */}
         {loans.length > 0 && (
           <View style={s.summaryRow}>
-            <View style={[s.summaryCard, { backgroundColor: '#ef4444' }]}>
+            <View style={[s.summaryCard, { backgroundColor: c.danger }]}>
               <Text style={s.summaryLabel}>Outstanding</Text>
               <Text style={s.summaryAmount}>{formatINR(totalOutstanding)}</Text>
             </View>
-            <View style={[s.summaryCard, { backgroundColor: '#6366f1' }]}>
+            <View style={[s.summaryCard, { backgroundColor: c.primary }]}>
               <Text style={s.summaryLabel}>Monthly EMI</Text>
               <Text style={s.summaryAmount}>{formatINR(totalMonthlyEmi)}</Text>
             </View>
@@ -177,7 +201,8 @@ export default function LoansScreen() {
           loans.map(loan => {
             const meta = LOAN_META[loan.loanType];
             const dueLabel = daysUntilEmi(loan.nextEmiDate);
-            const isOverdue = new Date(loan.nextEmiDate) < new Date();
+            const isOverdue = emiDayDiff(loan.nextEmiDate) < 0;
+            const busy = busyIds.has(loan.id);
             return (
               <TouchableOpacity
                 key={loan.id}
@@ -216,33 +241,56 @@ export default function LoansScreen() {
                   </View>
                   <View style={s.stat}>
                     <Text style={s.statLabel}>Outstanding</Text>
-                    <Text style={[s.statValue, { color: '#ef4444' }]}>{formatINR(loan.outstandingBalance)}</Text>
+                    <Text style={[s.statValue, { color: c.danger }]}>{formatINR(loan.outstandingBalance)}</Text>
                   </View>
                   <View style={s.stat}>
                     <Text style={s.statLabel}>Next EMI</Text>
-                    <Text style={[s.statValue, { color: isOverdue ? '#ef4444' : c.text }]}>{dueLabel}</Text>
+                    <Text style={[s.statValue, { color: isOverdue ? c.danger : c.text }]}>{dueLabel}</Text>
                   </View>
                 </View>
 
                 {/* Actions */}
                 {loan.isActive && (
                   <View style={s.cardActions}>
-                    <TouchableOpacity style={[s.actionBtn, s.payBtn]} onPress={() => handlePayEmi(loan)}>
-                      <Text style={s.payBtnText}>💳 Pay EMI</Text>
+                    <TouchableOpacity
+                      style={[s.actionBtn, s.payBtn, busy && { opacity: 0.6 }]}
+                      onPress={() => handlePayEmi(loan)}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel={busy ? `Recording ${loan.name} EMI` : `Pay ${loan.name} EMI`}
+                    >
+                      {busy ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <ActivityIndicator size="small" color={c.primary} />
+                          <Text style={s.payBtnText}>Recording…</Text>
+                        </View>
+                      ) : (
+                        <Text style={s.payBtnText}>💳 Pay EMI</Text>
+                      )}
                     </TouchableOpacity>
-                    <TouchableOpacity style={[s.actionBtn, s.deleteBtn]} onPress={() => handleDelete(loan)}>
-                      <Text style={s.deleteBtnText}>🗑</Text>
-                    </TouchableOpacity>
+                    <IconButton
+                      icon="🗑"
+                      label={`Delete ${loan.name}`}
+                      size={16}
+                      style={s.deleteBtn}
+                      onPress={() => handleDelete(loan)}
+                    />
                   </View>
                 )}
               </TouchableOpacity>
             );
           })
         )}
+        </>)}
       </ScrollView>
 
       {/* FAB */}
-      <TouchableOpacity style={s.fab} onPress={() => { setEditing(null); setSheetOpen(true); }}>
+      <TouchableOpacity
+        style={s.fab}
+        onPress={() => { setEditing(null); setSheetOpen(true); }}
+        accessibilityRole="button"
+        accessibilityLabel="Add loan"
+      >
         <Text style={s.fabText}>＋</Text>
       </TouchableOpacity>
 
@@ -257,19 +305,6 @@ export default function LoansScreen() {
         }}
       />
 
-      {alertData && (
-        <AppAlert
-          visible
-          title={alertData.title}
-          message={alertData.message}
-          icon={alertData.icon}
-          confirmLabel={alertData.confirmLabel}
-          confirmDestructive={alertData.confirmDestructive}
-          onClose={() => setAlertData(null)}
-          onConfirm={alertData.onConfirm}
-        />
-      )}
-
       {payingLoan && (
         <TransactionPickerSheet
           visible
@@ -281,7 +316,7 @@ export default function LoansScreen() {
           onPick={async (tx: PickerTx | null) => {
             const loan = payingLoan;
             setPayingLoan(null);
-            await payEmi(loan, tx?.id ?? null);
+            await payEmi(loan, tx?.id ?? null); // its card shows "Recording…" until done
           }}
         />
       )}
@@ -293,7 +328,7 @@ export default function LoansScreen() {
 
 function makeStyles(c: Theme) {
   return StyleSheet.create({
-    scroll: { padding: 16, gap: 12, paddingBottom: 100 },
+    scroll: { padding: 16, gap: 12, paddingBottom: 88 },
 
     summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 4 },
     summaryCard: {
@@ -302,8 +337,8 @@ function makeStyles(c: Theme) {
       padding: 16,
       alignItems: 'center',
     },
-    summaryLabel:  { color: 'rgba(255,255,255,0.8)', fontSize: 12, fontWeight: '500' },
-    summaryAmount: { color: '#fff', fontSize: 20, fontWeight: '800', marginTop: 4 },
+    summaryLabel:  { color: c.onColor, opacity: 0.85, fontSize: 12, fontWeight: '500' },
+    summaryAmount: { color: c.onColor, fontSize: 20, fontWeight: '800', marginTop: 4 },
 
     emptyWrap:  { alignItems: 'center', paddingTop: 60, gap: 10 },
     emptyIcon:  { fontSize: 48 },
@@ -324,11 +359,11 @@ function makeStyles(c: Theme) {
     cardIcon:  { fontSize: 26 },
     cardName:  { color: c.text, fontSize: 15, fontWeight: '700' },
     cardLender:{ color: c.textMuted, fontSize: 12, marginTop: 2 },
-    closedBadge: { backgroundColor: 'rgba(34,197,94,0.12)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: 'rgba(34,197,94,0.3)' },
-    closedText:  { color: '#22c55e', fontSize: 11, fontWeight: '700' },
+    closedBadge: { backgroundColor: c.success + '1f', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: c.success + '4d' },
+    closedText:  { color: c.success, fontSize: 11, fontWeight: '700' },
 
     progressWrap: { height: 6, backgroundColor: c.border, borderRadius: 3, overflow: 'hidden' },
-    progressBar:  { height: '100%', backgroundColor: '#6366f1', borderRadius: 3 },
+    progressBar:  { height: '100%', backgroundColor: c.primary, borderRadius: 3 },
     progressLabels: { flexDirection: 'row', justifyContent: 'space-between' },
     progressText: { color: c.textMuted, fontSize: 11 },
 
@@ -342,30 +377,29 @@ function makeStyles(c: Theme) {
       borderWidth: 1,
       borderColor: c.border,
     },
-    statLabel: { color: c.textMuted, fontSize: 10, fontWeight: '600', marginBottom: 3 },
+    statLabel: { color: c.textMuted, fontSize: 11, fontWeight: '600', marginBottom: 3 },
     statValue: { color: c.text, fontSize: 13, fontWeight: '700' },
 
     cardActions: { flexDirection: 'row', gap: 8 },
-    actionBtn:   { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 14, alignItems: 'center' },
-    payBtn:      { flex: 1, backgroundColor: 'rgba(99,102,241,0.12)', borderWidth: 1, borderColor: 'rgba(99,102,241,0.3)' },
-    payBtnText:  { color: '#6366f1', fontSize: 13, fontWeight: '700' },
-    deleteBtn:   { backgroundColor: 'rgba(239,68,68,0.08)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.2)', paddingHorizontal: 10 },
-    deleteBtnText: { fontSize: 16 },
+    actionBtn:   { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
+    payBtn:      { flex: 1, backgroundColor: c.primary + '1f', borderWidth: 1, borderColor: c.primary + '4d' },
+    payBtnText:  { color: c.primary, fontSize: 13, fontWeight: '700' },
+    deleteBtn:   { borderRadius: 8, backgroundColor: c.danger + '14', borderWidth: 1, borderColor: c.danger + '33' },
 
     fab: {
       position: 'absolute',
-      right: 20, bottom: 100,
+      right: 20, bottom: 20,
       width: 56, height: 56,
       borderRadius: 28,
-      backgroundColor: '#6366f1',
+      backgroundColor: c.primary,
       alignItems: 'center',
       justifyContent: 'center',
       elevation: 8,
-      shadowColor: '#6366f1',
+      shadowColor: c.primary,
       shadowOffset: { width: 0, height: 4 },
       shadowOpacity: 0.45,
       shadowRadius: 10,
     },
-    fabText: { color: '#fff', fontSize: 26, lineHeight: 30 },
+    fabText: { color: c.onColor, fontSize: 26, lineHeight: 30 },
   });
 }

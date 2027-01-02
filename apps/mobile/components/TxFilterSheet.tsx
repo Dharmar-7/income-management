@@ -1,12 +1,14 @@
 import { useMemo, type ReactNode } from 'react';
-import { Modal, View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { Animated, Modal, View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 import { bankColor } from '@/lib/bankColors';
 import { hSelect } from '@/lib/haptics';
+import DatePickerField from '@/components/DatePickerField';
+import { useSheetDrag } from '@/lib/useSheetDrag';
 import {
-  DEFAULT_FILTERS, PERIOD_LABEL, SORT_LABEL, SOURCE_LABEL, TYPE_LABEL,
+  DEFAULT_FILTERS, dayKey, PERIOD_LABEL, SORT_LABEL, SOURCE_LABEL, TYPE_LABEL,
   type Period, type SortKey, type TxFilters, type TxSource, type TxType,
 } from '@income/core/txView';
 
@@ -59,6 +61,7 @@ function ChipText({ active, children, styles }: { active: boolean; children: Rea
 
 export default function TxFilterSheet({ visible, filters, onChange, onClose, categories, banks, resultCount }: Props) {
   const { theme: c } = useTheme();
+  const drag = useSheetDrag(visible, onClose);
   const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
 
@@ -67,28 +70,77 @@ export default function TxFilterSheet({ visible, filters, onChange, onClose, cat
     onChange({ ...filters, [key]: value });
   }
 
+  // "Pick date" starts on today; any other period drops the picked days.
+  function pickPeriod(p: Period) {
+    hSelect();
+    if (p === 'custom') {
+      onChange({ ...filters, period: p, ...(filters.from || filters.to ? {} : { from: dayKey(new Date()), to: '' }) });
+    } else {
+      onChange({ ...filters, period: p, from: '', to: '' });
+    }
+  }
+  function setDays(from: string, to: string) {
+    hSelect();
+    onChange({ ...filters, period: 'custom', from, to });
+  }
+  const today = dayKey(new Date());
+  const yesterday = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return dayKey(d); })();
+  const oneDay = !filters.to || filters.to === filters.from;
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.root}>
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} accessibilityLabel="Close filters" />
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <Text style={styles.title}>Filters</Text>
-            <TouchableOpacity onPress={() => { hSelect(); onChange({ ...DEFAULT_FILTERS, search: filters.search }); }}>
-              <Text style={styles.reset}>Reset</Text>
-            </TouchableOpacity>
+        <Animated.View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }, drag.sheetStyle]}>
+          <View {...drag.handlers}>
+            <View style={styles.handle} />
+            <View style={styles.header}>
+              <Text style={styles.title}>Filters</Text>
+              <TouchableOpacity
+                onPress={() => { hSelect(); onChange({ ...DEFAULT_FILTERS, search: filters.search }); }}
+                style={styles.resetBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Reset filters"
+              >
+                <Text style={styles.reset}>Reset</Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 12 }}>
             <Text style={styles.section}>When</Text>
             <View style={styles.wrap}>
               {PERIODS.map(p => (
-                <ChipBase styles={styles} key={p} active={filters.period === p} onPress={() => set('period', p)} label={PERIOD_LABEL[p]}>
+                <ChipBase styles={styles} key={p} active={filters.period === p} onPress={() => pickPeriod(p)} label={PERIOD_LABEL[p]}>
                   <ChipText styles={styles} active={filters.period === p}>{PERIOD_LABEL[p]}</ChipText>
                 </ChipBase>
               ))}
             </View>
+            {filters.period === 'custom' && (
+              <View style={styles.datePick}>
+                <DatePickerField
+                  label={oneDay ? 'Date' : 'From'}
+                  value={filters.from ?? ''}
+                  onChange={v => setDays(v, filters.to ?? '')}
+                  placeholder="Tap to pick a date"
+                />
+                <DatePickerField
+                  label="To (optional, for a range)"
+                  value={filters.to ?? ''}
+                  onChange={v => setDays(filters.from ?? '', v)}
+                  placeholder="Leave empty for one day"
+                  optional
+                />
+                <View style={styles.wrap}>
+                  <ChipBase styles={styles} active={oneDay && filters.from === today} onPress={() => setDays(today, '')} label="Today">
+                    <ChipText styles={styles} active={oneDay && filters.from === today}>Today</ChipText>
+                  </ChipBase>
+                  <ChipBase styles={styles} active={oneDay && filters.from === yesterday} onPress={() => setDays(yesterday, '')} label="Yesterday">
+                    <ChipText styles={styles} active={oneDay && filters.from === yesterday}>Yesterday</ChipText>
+                  </ChipBase>
+                </View>
+              </View>
+            )}
 
             <Text style={styles.section}>Type</Text>
             <View style={styles.wrap}>
@@ -172,19 +224,21 @@ export default function TxFilterSheet({ visible, filters, onChange, onClose, cat
               {resultCount === undefined ? 'Done' : `Show ${resultCount} transaction${resultCount === 1 ? '' : 's'}`}
             </Text>
           </TouchableOpacity>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
 }
 
 const makeStyles = (c: Theme) => StyleSheet.create({
+  datePick: { marginTop: 10, gap: 8 },
   root: { flex: 1 },
   backdrop: { flex: 1, backgroundColor: c.overlay },
   sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 18, paddingTop: 10, maxHeight: '85%' },
   handle: { width: 40, height: 4, backgroundColor: c.inputBorder, borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
+  resetBtn: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' },
   reset: { fontSize: 14, fontWeight: '600', color: c.primary, padding: 4 },
   section: { fontSize: 12, fontWeight: '700', color: c.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 16, marginBottom: 8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

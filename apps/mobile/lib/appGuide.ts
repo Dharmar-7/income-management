@@ -13,6 +13,52 @@ export interface Release { date: string; title: string; points: string[] }
 
 export const CHANGELOG: Release[] = [
   {
+    date: '2027-01-03',
+    title: '📝 Notes widget: read your notes and jot new ones from the home screen',
+    points: [
+      'New Notes widget. Long-press your home screen → Widgets → Velora · Notes. Your notes show as the same coloured cards as in the app, pinned first, and the list scrolls.',
+      'Tap a note on the widget to open it in full right there and scroll through it. ‹ Notes goes back to the list, and Edit ✎ opens it in Velora. Locked notes show only their title and ask for the password in the app.',
+      'Tap ＋ Note to write a new one. A small note card pops up with the keyboard ready; pick a colour and press Save, and you’re back on your home screen with the note on the widget. If saving fails (no signal), your text is kept for next time.',
+      'Make it any size. At its smallest (one square) it’s a ＋ Note button. One row tall, it shows ＋ and your latest note. Stretch it bigger to read more of each note.',
+      'The widget updates whenever you add, edit, pin or delete a note in Velora.',
+    ],
+  },
+  {
+    date: '2027-01-02',
+    title: '✨ Smoother everywhere: back button, Undo on deletes, faster adding',
+    points: [
+      'The Android back button now takes you to the screen you came from, instead of always jumping to Dashboard. Every screen shows its name at the top, and screens opened from More have a ‹ back arrow. If you opened a screen straight from a notification or widget, back takes you to Dashboard instead of closing the app.',
+      'If something can’t load (no signal, or the server waking up), screens now say “Couldn’t load” with a Try again button, instead of wrongly showing ₹0 or “No budgets set”. Pull down to refresh now shows its spinner.',
+      'Deleting a loan, recurring bill, settlement tab, occasion, document, investment, goal or note now works like Transactions: it disappears and you get a few seconds to Undo.',
+      'Forms don’t lose what you typed. A stray tap outside, the back button, ✕ or a swipe asks “Discard changes?” first, with Keep editing or Discard. This includes Notes.',
+      'Sheets close with a swipe down from the handle at the top.',
+      'Adding a transaction is quicker: the amount box is ready to type, Next on the keyboard moves from field to field, your recent categories show first, and merchant names are suggested as you type (tapping one also picks its usual category). Missing fields are shown in red instead of a pop-up.',
+      'Tap through to transactions: Income, Expenses, budget rows and spending categories on Dashboard, report categories, and “See transactions ›” on each budget open the matching list. Calendar bills and EMIs open Recurring or Loans.',
+      'Pay EMI shows “Recording…” and can’t be tapped twice. An EMI now shows “Due today!” on its day instead of turning red as overdue from the morning. Success messages are small toasts instead of pop-ups you must close.',
+      'Easier to read and tap: tab labels and other tiny text are bigger, buttons like ✕ and 🗑 are easier to hit, and screen readers get proper labels. Dark mode colours fixed on Import, Loans, Recurring and Settlements.',
+      'Less empty space at the bottom of lists, and the + buttons sit just above the tab bar. Sign out now asks first.',
+      'Fixed: a new investment added between midnight and 5:30 am defaulted to the day before.',
+    ],
+  },
+  {
+    date: '2027-01-01',
+    title: '🧺 Fund Check, a tidier More menu, habit Archive and better Jobs',
+    points: [
+      'New 🧺 Fund Check for mutual funds and ETFs. Search any Indian fund by name and Velora pulls its NAV history: 1, 3, 5 and 10-year returns, its worst fall and how long it took to recover, the range of returns over any 3 years, and volatility. It also fills in a Strong/Mixed/Weak scorecard that you can adjust with the fund’s expense ratio and benchmark.',
+      'Fund Check also shows what fees cost you over the years (Direct vs Regular, or any two funds), how much two funds overlap when you paste their holdings, and how an ETF differs from an index fund. It is educational only, never a buy or sell call.',
+      'Coach, Stock Check and Fund Check now live together under one 💹 Invest entry in More, with a switch at the top. It remembers the one you used last.',
+      'The More menu is tidier: a search box at the top (try “fund”, “emi” or “streak”), a Recent row with the last places you opened, and smaller tiles, four to a row. The menu now scrolls when it doesn’t fit.',
+      'Recurring bills can now have an amount that changes each time, like Wi-Fi or electricity. Choose 〰 Changes each time and enter a usual amount. When you mark it paid, Velora asks what it really was, records that, and uses it as the estimate for next time. These bills show with ≈ and a “varies” tag.',
+      'Transactions: a new 📅 Pick date filter (Filters → When) shows one particular day. Add a To date to see a range, or tap Today or Yesterday.',
+      'Fixed: editing a transaction made between midnight and 5:30 am could move it to the day before, and new transactions added in those hours could be dated yesterday. Editing just the category or note now leaves the date and time alone.',
+      'Habits: open a habit and tap 🗄️ Archive to take it off your board without losing anything. Its check-ins and streak days are kept, and you can Undo straight away. Long-press a habit to archive it too.',
+      'Find them under 🗄️ Archived habits at the bottom of Habits, with how many check-ins and the best streak each had. Tap Restore to bring one back, or 🗑️ to delete it for good.',
+      'Jobs now starts on All major markets instead of Remote. You can still pick 🌍 Remote in Location.',
+      'When you pick countries such as Japan, you now see jobs from those countries only, with each country getting a fair share, instead of them being buried under worldwide remote posts.',
+      'If a picked country has no jobs right now, the results tell you so.',
+    ],
+  },
+  {
     date: '2026-12-28',
     title: '🏦 No more forgotten banks',
     points: [
@@ -310,7 +356,7 @@ export const GUIDE: GuideSection[] = [
     items: [
       { icon: '🏠', title: 'Home', what: 'Your dashboard — this month’s money, today’s habits, net worth, and (when on) your Safety Net.' },
       { icon: '💎', title: 'The “More” menu', what: 'Tap the centre gem in the tab bar for everything else, grouped into Money, Life, Vault and System.' },
-      { icon: '🧩', title: 'Home-screen widgets', what: 'Today, Quick add, Habits, Runway, Due soon, Jobs and Headlines, right on your Android home screen. Numbers refresh when you open the app. On the Habits widget, tap a habit’s circle to tick it off.', how: 'Long-press the home screen → Widgets → Velora. To hide amounts, see Settings → Home-screen widgets.' },
+      { icon: '🧩', title: 'Home-screen widgets', what: 'Today, Quick add, Habits, Runway, Due soon, Jobs, Headlines and Notes, right on your Android home screen. Numbers refresh when you open the app. On the Habits widget, tap a habit’s circle to tick it off. On the Notes widget, tap a note to read it in full, or ＋ Note to write one; it resizes from one square up.', how: 'Long-press the home screen → Widgets → Velora. To hide amounts, see Settings → Home-screen widgets.' },
     ],
   },
   {
@@ -319,7 +365,7 @@ export const GUIDE: GuideSection[] = [
       { icon: '💳', title: 'Transactions', what: 'Every debit and credit. Add them by hand or import a statement, then tag each with a category and bank. Use ⚙︎ Filters to narrow by date, type, bank, category or source; swipe a row left to delete it (with Undo), or long-press to select several and delete them together or 🏦 Set bank on all of them (both with Undo). Saving without a bank asks “Which bank?” first. Tap 🧹 Fix names to clean up names that are UPI IDs, entries with no category, or one name filed under different categories — a whole name at a time, with Undo.' },
       { icon: '💵', title: 'Cash in Hand', what: 'Tracks physical cash separately from bank money.', how: 'Use the Add / Spend buttons on the Home cash card.' },
       { icon: '🎯', title: 'Budgets', what: 'Set a monthly cap per category and watch how much is left.' },
-      { icon: '🔄', title: 'Recurring', what: 'Log repeating bills, EMIs and subscriptions so they’re expected, not surprises.' },
+      { icon: '🔄', title: 'Recurring', what: 'Log repeating bills, EMIs and subscriptions so they’re expected, not surprises. Bills that change each month (Wi-Fi, electricity) can be set to 〰 Changes each time: you enter the real amount when you mark them paid.' },
       { icon: '💰', title: 'Bank balances', what: 'Your total bank balance in the top-right corner of Home, with each bank’s balance one tap away.', how: 'Tap the 🏦 Bank chip on Home, then “Set balance” on a bank and type what your bank app shows. Velora moves it forward with that bank’s transactions; tap Update if it ever drifts.' },
       { icon: '🏦', title: 'Loans', what: 'Track each loan’s EMI, what you’ve paid and what’s left.' },
       { icon: '🤝', title: 'Settlements', what: 'Money you owe or are owed by other people — settle up without forgetting.', how: 'Tap ＋ to open a tab, then add sends and returns. A tab moves to History once it’s paid off; use ↩ Reopen there to undo the last return.' },
@@ -330,8 +376,9 @@ export const GUIDE: GuideSection[] = [
     items: [
       { icon: '💰', title: 'Savings & Investments', what: 'Track SIPs, stocks, FDs, gold and goals, with current value and gain/loss.' },
       { icon: '📊', title: 'Net worth', what: 'Everything you own, trended over time.' },
-      { icon: '🧭', title: 'Investment Coach', what: 'Investing guidance from rules and maths: are you ready to invest, how your mix compares to a target for your age, which kind of investment suits each goal, and a month-by-month money calendar. Educational, with no predictions or stock tips.', how: 'Set up your money profile (age, risk comfort, tax regime) once. It stays on your phone.' },
-      { icon: '📈', title: 'Stock Check', what: 'Enter a stock’s numbers for a Strong/Mixed/Weak read on its fundamentals, plus growth & value meters. Sector-aware, and educational only — not buy/sell advice.', how: 'Grab the figures from a site like Screener.in.' },
+      { icon: '🧭', title: 'Investment Coach', what: 'Investing guidance from rules and maths: are you ready to invest, how your mix compares to a target for your age, which kind of investment suits each goal, and a month-by-month money calendar. Educational, with no predictions or stock tips.', how: 'More → 💹 Invest → Coach. Set up your money profile (age, risk comfort, tax regime) once. It stays on your phone.' },
+      { icon: '📈', title: 'Stock Check', what: 'Enter a stock’s numbers for a Strong/Mixed/Weak read on its fundamentals, plus growth & value meters. Sector-aware, and educational only — not buy/sell advice.', how: 'More → 💹 Invest → Stocks. Grab the figures from a site like Screener.in.' },
+      { icon: '🧺', title: 'Fund Check', what: 'Look up any Indian mutual fund or ETF to see its real returns, worst fall, rolling 3-year returns and volatility from its NAV history, with a Strong/Mixed/Weak scorecard. Also: what fees cost you, how much two funds overlap, and ETF vs index fund. Educational only.', how: 'More → 💹 Invest → Funds. Type 3+ letters of the fund’s name and pick the Direct Growth option. Add the expense ratio from the factsheet.' },
     ],
   },
   {
@@ -347,7 +394,7 @@ export const GUIDE: GuideSection[] = [
   {
     title: 'Life',
     items: [
-      { icon: '🔥', title: 'Habits', what: 'Build daily habits and keep streaks; tick today’s off straight from Home.' },
+      { icon: '🔥', title: 'Habits', what: 'Build daily habits and keep streaks; tick today’s off straight from Home. Done with a habit? 🗄️ Archive hides it but keeps its history; Restore it any time from Archived habits.' },
       { icon: '📅', title: 'Calendar', what: 'Bills, occasions and reminders on a monthly view.' },
       { icon: '📰', title: 'News', what: 'Finance, tech and science headlines in plain language. Tap one to read the full story inside Velora, as clean text without ads or pop-ups.', how: 'Use the search box to sweep every feed for a company, ticker or topic. Paywalled stories show what’s available plus a button to open the original.' },
       { icon: '🔖', title: 'Saved', what: 'Bookmarked jobs and articles, plus an Applied tab that tracks your job applications through Applied → Interviewing → Offer/Rejected.', how: 'Tap ☆ to save; tap “Mark applied” on a job to track it.' },
@@ -358,7 +405,7 @@ export const GUIDE: GuideSection[] = [
   {
     title: 'Career (opt-in)',
     items: [
-      { icon: '💼', title: 'Job Finder', what: 'Search jobs worldwide by role and/or company, filter by location (remote, or pick up to 5 of 80+ countries including Japan, Korea & the UAE), job type (full-time, part-time, contract, freelance, temporary, internship), experience and salary, save searches and get alerts for new matches.', how: 'Turn on in Settings → Features. Remote covers the whole world; on-site pulls from multiple job sources per country.' },
+      { icon: '💼', title: 'Job Finder', what: 'Search jobs worldwide by role and/or company, filter by location (remote, or pick up to 5 of 80+ countries including Japan, Korea & the UAE), job type (full-time, part-time, contract, freelance, temporary, internship), experience and salary, save searches and get alerts for new matches.', how: 'Turn on in Settings → Features. Starts on All major markets; Remote covers the whole world; picking countries shows jobs from just those countries, from several job sources each.' },
       { icon: '🎯', title: 'ATS Check', what: 'Score your resume against a job description, offline — see matched/missing keywords and concrete fixes.' },
     ],
   },

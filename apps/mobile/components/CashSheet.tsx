@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Modal,
   View,
   Text,
@@ -16,9 +17,14 @@ import SlowSaveHint from '@/components/SlowSaveHint';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
+import IconButton from '@/components/IconButton';
 import { useTheme } from '@/context/ThemeContext';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hError, hSuccess } from '@/lib/haptics';
 import type { Theme } from '@/lib/theme';
 
+import { dayKey } from '@income/core/txView';
 type SheetMode = 'add' | 'spend';
 
 const SOURCE_OPTIONS_IN = [
@@ -40,8 +46,9 @@ interface Props {
   onSuccess: () => void;
 }
 
+// Today as a local calendar day (toISOString() is UTC: yesterday before 5:30 am IST).
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  return dayKey(new Date());
 }
 
 function formatINR(n: number) {
@@ -63,7 +70,8 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayISO);
   const [loading, setLoading] = useState(false);
-
+  const [tried, setTried] = useState(false); // Save tapped → show inline hints
+  const noteRef = useRef<TextInput>(null);
 
   const options = mode === 'add' ? SOURCE_OPTIONS_IN : SOURCE_OPTIONS_OUT;
 
@@ -72,6 +80,7 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
     setSource(mode === 'add' ? 'ATM' : 'SPENT');
     setNote('');
     setDate(todayISO());
+    setTried(false);
   }
 
   function handleClose() {
@@ -79,18 +88,26 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
     onClose();
   }
 
+  // The form opens blank (today, default source) — anything else counts as typed.
+  const dirty = !loading && (
+    amount !== '' || note !== '' || date !== todayISO() || source !== (mode === 'add' ? 'ATM' : 'SPENT')
+  );
+  const guard = useDiscardGuard(dirty, handleClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
+
+  // Inline validation (shown once Save has been tapped).
+  const parsed = parseFloat(amount);
+  const amountError = !amount.trim() ? 'Enter the amount'
+    : isNaN(parsed) || parsed <= 0 ? 'Enter an amount above ₹0'
+    : mode === 'spend' && parsed > currentBalance ? `You only have ${formatINR(currentBalance)} in hand`
+    : '';
+  const dateError = /^\d{4}-\d{2}-\d{2}$/.test(date) ? '' : 'Pick a date';
+  const canSave = !amountError && !dateError;
+
   async function handleSubmit() {
-    const parsed = parseFloat(amount);
-    if (!amount || isNaN(parsed) || parsed <= 0) {
-      setAlertInfo({ title: 'Invalid amount', message: 'Please enter a valid amount.' });
-      return;
-    }
-    if (mode === 'spend' && parsed > currentBalance) {
-      setAlertInfo({ title: 'Insufficient cash', message: `You only have ${formatINR(currentBalance)} in hand.` });
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      setAlertInfo({ title: 'Invalid date', message: 'Enter date as YYYY-MM-DD.' });
+    if (!canSave) {
+      setTried(true);
+      hError();
       return;
     }
 
@@ -107,6 +124,7 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
           date,
         }),
       });
+      hSuccess();
       reset();
       onSuccess();
       onClose();
@@ -119,28 +137,29 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
 
   return (
     <>
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={guard.requestClose}>
       <View style={styles.modalRoot}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={handleClose} />
+        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={guard.requestClose} />
 
-        <View
+        <Animated.View
           style={[
             styles.sheet,
             {
               paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24),
               marginBottom: keyboardHeight,
             },
+            drag.sheetStyle,
           ]}
         >
-          <View style={styles.handle} />
-
-          <View style={styles.header}>
-            <Text style={styles.title}>
-              {mode === 'add' ? '💵 Add Cash' : '💸 Spend Cash'}
-            </Text>
-            <TouchableOpacity onPress={handleClose}>
-              <Text style={styles.closeBtn}>✕</Text>
-            </TouchableOpacity>
+          {/* Handle + header: drag down to close */}
+          <View {...drag.handlers}>
+            <View style={styles.handle} />
+            <View style={styles.header}>
+              <Text style={styles.title}>
+                {mode === 'add' ? '💵 Add Cash' : '💸 Spend Cash'}
+              </Text>
+              <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textFaint} style={{ marginRight: -10 }} />
+            </View>
           </View>
 
           {mode === 'spend' && (
@@ -180,15 +199,23 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
               placeholder="0"
               placeholderTextColor={c.textFaint}
               keyboardType="decimal-pad"
-              style={styles.input}
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => noteRef.current?.focus()}
+              style={[styles.input, tried && !!amountError && styles.inputError]}
+              accessibilityLabel="Amount in rupees"
             />
+            {tried && !!amountError && <Text style={styles.errorHint}>{amountError}</Text>}
 
             {/* Date */}
-            <DatePickerField label="Date" value={date} onChange={setDate} placeholder="Tap to pick a date" style={{ marginBottom: 16 }} />
+            <DatePickerField label="Date" value={date} onChange={setDate} placeholder="Tap to pick a date" style={{ marginBottom: tried && dateError ? 4 : 16 }} />
+            {tried && !!dateError && <Text style={styles.errorHint}>{dateError}</Text>}
 
             {/* Note */}
             <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
             <TextInput
+              ref={noteRef}
+              returnKeyType="done"
               value={note}
               onChangeText={setNote}
               placeholder="e.g. Grocery run"
@@ -198,7 +225,7 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
             />
 
             <TouchableOpacity
-              style={[styles.submitBtn, loading && { opacity: 0.6 },
+              style={[styles.submitBtn, (loading || !canSave) && { opacity: 0.5 },
                 mode === 'spend' && styles.submitBtnSpend]}
               onPress={handleSubmit}
               disabled={loading}
@@ -213,7 +240,7 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
             {loading && <SlowSaveHint />}
 
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
 
@@ -223,6 +250,7 @@ export default function CashSheet({ visible, mode, currentBalance, onClose, onSu
       message={alertInfo?.message ?? ''}
       onClose={() => setAlertInfo(null)}
     />
+    {guard.discardAlert}
     </>
   );
 }
@@ -237,7 +265,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   handle: { width: 40, height: 4, backgroundColor: c.inputBorder, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   balanceBanner: { backgroundColor: '#fef3c7', borderRadius: 12, padding: 10, marginBottom: 16 },
   balanceBannerText: { fontSize: 13, color: '#92400e', fontWeight: '600', textAlign: 'center' },
@@ -248,6 +275,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 12,
     fontSize: 14, color: c.text, marginBottom: 12,
   },
+
+  inputError: { borderColor: c.danger },
+  errorHint: { fontSize: 12, color: c.danger, marginTop: -6, marginBottom: 12, marginLeft: 2 },
 
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: {

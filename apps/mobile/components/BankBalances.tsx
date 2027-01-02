@@ -68,7 +68,9 @@ export default function BankBalanceChip() {
   const { theme: c } = useTheme();
   const s = useMemo(() => makeStyles(c), [c]);
   const [open, setOpen] = useState(false);
-  const { data } = useBanks();
+  const { data, isError, refetch } = useBanks();
+  // A failed load must not read as "no balances set".
+  const failed = isError && !data;
 
   const tracked = (data ?? []).filter(b => b.tracked);
   const total = tracked.reduce((n, b) => n + b.tracked!.current, 0);
@@ -77,14 +79,14 @@ export default function BankBalanceChip() {
     <>
       <TouchableOpacity
         style={s.chip}
-        onPress={() => setOpen(true)}
+        onPress={() => (failed ? refetch() : setOpen(true))}
         accessibilityRole="button"
-        accessibilityLabel={tracked.length ? `Bank balance ${formatINR(total)}` : 'Set your bank balances'}
+        accessibilityLabel={failed ? 'Couldn’t load bank balances. Tap to retry' : tracked.length ? `Bank balance ${formatINR(total)}` : 'Set your bank balances'}
         hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
       >
         <Text style={s.chipLabel}>🏦 Bank</Text>
         <Text style={[s.chipAmt, total < 0 && { color: c.danger }]} numberOfLines={1}>
-          {tracked.length ? compactINR(total) : 'Set ›'}
+          {failed ? '— ↻' : tracked.length ? compactINR(total) : 'Set ›'}
         </Text>
       </TouchableOpacity>
       {open && <BankBalancesSheet banks={data ?? []} onClose={() => setOpen(false)} />}
@@ -239,9 +241,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     backgroundColor: c.card, borderWidth: 1, borderColor: c.cardBorder,
     alignItems: 'flex-end', justifyContent: 'center',
   },
-  chipLabel: { fontSize: 9, fontWeight: '700', color: c.textFaint, letterSpacing: 0.3 },
+  chipLabel: { fontSize: 11, fontWeight: '700', color: c.textFaint, letterSpacing: 0.3 },
   chipAmt: { fontSize: 14, fontWeight: '800', color: c.text },
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: c.overlay },
   sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },
   handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: c.border, alignSelf: 'center', marginBottom: 16 },
   title: { fontSize: 18, fontWeight: '800', color: c.text },

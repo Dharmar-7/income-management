@@ -13,6 +13,8 @@ interface AppAlertProps {
   /** If set, a second action button is shown alongside Cancel */
   confirmLabel?: string;
   confirmDestructive?: boolean;
+  /** Label for the secondary (dismiss) button of a confirm dialog. Default "Cancel". */
+  cancelLabel?: string;
   onClose: () => void;
   onConfirm?: () => void;
 }
@@ -24,7 +26,7 @@ interface AppAlertProps {
  */
 export default function AppAlert({
   visible, title, message, icon,
-  confirmLabel, confirmDestructive,
+  confirmLabel, confirmDestructive, cancelLabel = 'Cancel',
   onClose, onConfirm,
 }: AppAlertProps) {
   const { scheme } = useTheme();
@@ -74,7 +76,7 @@ export default function AppAlert({
                   onPress={onClose}
                   activeOpacity={0.7}
                 >
-                  <Text style={[s.cancelText, { color: C.title }]}>Cancel</Text>
+                  <Text style={[s.cancelText, { color: C.title }]}>{cancelLabel}</Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity

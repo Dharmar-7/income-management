@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
-  Modal, View, Text, TouchableOpacity, ScrollView, ActivityIndicator, StyleSheet,
+  Animated, Modal, View, Text, TouchableOpacity, ScrollView, ActivityIndicator, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 import BankPickerField from '@/components/BankPickerField';
 import BankAskModal from '@/components/BankAskModal';
+import IconButton from '@/components/IconButton';
+import { useSheetDrag } from '@/lib/useSheetDrag';
 
 export interface ParsedRow {
   date: string;
@@ -52,6 +54,8 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
   const { theme: c } = useTheme();
   const insets = useSafeAreaInsets();
   const s = makeStyles(c);
+  // No closing mid-import.
+  const drag = useSheetDrag(visible, () => (committing ? false : (onClose(), true)));
 
   const [items, setItems] = useState<EditRow[]>([]);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -92,7 +96,8 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
       <View style={s.root}>
         <TouchableOpacity style={s.backdrop} activeOpacity={1} onPress={committing ? undefined : onClose} />
 
-        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <Animated.View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }, drag.sheetStyle]}>
+          <View {...drag.handlers}>
           <View style={s.handle} />
 
           <View style={s.header}>
@@ -100,9 +105,8 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
               <Text style={s.title}>Review {items.length} transaction{items.length === 1 ? '' : 's'}</Text>
               <Text style={s.subtitle}>Deselect wrong rows and fix categories, then import.</Text>
             </View>
-            <TouchableOpacity onPress={committing ? undefined : onClose}>
-              <Text style={s.close}>✕</Text>
-            </TouchableOpacity>
+            <IconButton icon="✕" label="Close" onPress={onClose} disabled={committing} color={c.textFaint} style={{ marginRight: -10 }} />
+          </View>
           </View>
 
           {/* select all */}
@@ -193,7 +197,7 @@ export default function StatementReviewSheet({ visible, rows, categories, commit
               ? <ActivityIndicator color={c.onColor} />
               : <Text style={s.importText}>Import {selectedCount} transaction{selectedCount === 1 ? '' : 's'}</Text>}
           </TouchableOpacity>
-        </View>
+        </Animated.View>
       </View>
       <BankAskModal
         visible={askBank}
@@ -217,7 +221,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 12 },
   title: { fontSize: 17, fontWeight: '800', color: c.text },
   subtitle: { fontSize: 12, color: c.textMuted, marginTop: 2 },
-  close: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   selectAll: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, marginBottom: 4 },
   selectAllText: { color: c.textMuted, fontSize: 13, fontWeight: '600' },

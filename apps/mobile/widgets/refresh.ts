@@ -6,7 +6,8 @@ import { computeSafetyNet, fetchSafetyData, readSafetyPrefs, type SafetyData as 
 import { readSavedSearches } from '@/lib/jobSearches';
 import { isJobFinderEnabled } from '@/lib/useJobFinder';
 import {
-  WIDGET_NAMES, SECTION_OF, readSnapshot, writeSnapshot, readHideAmounts, readNewsTabs, newsFor, withNews,
+  WIDGET_NAMES, SECTION_OF, readSnapshot, writeSnapshot, readHideAmounts, readNewsTabs, readNotesOpen, newsFor, withNews,
+  notePlainText, NOTE_TEXT_MAX, NOTES_MAX, type NotesData,
   type NewsCategory,
   type WidgetName, type Section, type WidgetSnapshot,
   type TodayData, type HabitsData, type SafetyData, type BillItem, type JobsData, type NewsData,
@@ -27,6 +28,7 @@ const MIN_AGE_MS: Record<Section, number> = {
   bills: 30 * 60_000,
   jobs: 60 * 60_000, // /jobs fans out to several job boards — keep it light
   news: 30 * 60_000,
+  notes: 2 * 60_000, // the Notes screen forces a refresh after every change anyway
 };
 
 const isAndroid = Platform.OS === 'android';
@@ -155,6 +157,32 @@ async function loadJobs(token: string): Promise<JobsData> {
   return { state: 'ok', newCount, focusId, label, items };
 }
 
+interface ApiNote {
+  id: string; title: string | null; content: string; color: string;
+  isPinned: boolean; isLocked: boolean; images?: unknown[]; reminderAt: string | null; updatedAt: string;
+}
+
+async function loadNotes(token: string): Promise<NotesData> {
+  // GET /notes = not archived, pinned first then newest; locked notes come back without text.
+  const all = await apiFetch<ApiNote[]>('/notes', token);
+  const items = all.slice(0, NOTES_MAX).map(n => {
+    const full = n.isLocked ? '' : notePlainText(n.content ?? '');
+    return {
+      id: n.id,
+      title: (n.title ?? '').trim(),
+      text: full.slice(0, NOTE_TEXT_MAX),
+      cut: full.length > NOTE_TEXT_MAX,
+      color: n.color || 'white',
+      pinned: n.isPinned,
+      locked: n.isLocked,
+      images: Array.isArray(n.images) ? n.images.length : 0,
+      reminderAt: n.reminderAt,
+      updatedAt: n.updatedAt,
+    };
+  });
+  return { items, total: all.length };
+}
+
 export async function loadNews(cat: NewsCategory = 'top'): Promise<NewsData> {
   const items = await fetchNews(cat);
   // All of "Top" (up to 60, the same list the News screen shows). Titles and
@@ -167,16 +195,23 @@ export async function loadNews(cat: NewsCategory = 'top'): Promise<NewsData> {
 // Re-draw every placed widget from the stored snapshot (no network).
 export async function redrawWidgets(names: readonly WidgetName[] = WIDGET_NAMES): Promise<void> {
   if (!isAndroid) return;
-  const [snap, hide, tabs] = await Promise.all([readSnapshot(), readHideAmounts(), readNewsTabs()]);
+  const [snap, hide, tabs, notesOpen] = await Promise.all([readSnapshot(), readHideAmounts(), readNewsTabs(), readNotesOpen()]);
   await Promise.all(names.map(n =>
     requestWidgetUpdate({
       widgetName: n,
-      renderWidget: (info) => renderWidget(n, snap, hide, { newsCategory: tabs[info.widgetId] ?? 'top' }),
+      renderWidget: (info) => renderWidget(n, snap, hide, {
+        newsCategory: tabs[info.widgetId] ?? 'top',
+        openNoteId: notesOpen[info.widgetId] ?? null,
+        size: { width: info.width, height: info.height },
+      }),
     }).catch(() => undefined),
   ));
 }
 
 let running = false;
+// A refresh asked for while one is running (e.g. a note saved mid-refresh) runs
+// straight after it, instead of being dropped.
+let queued: { getToken: () => Promise<string | null>; force: Section[] } | null = null;
 
 // Fetch fresh data for the widgets on the home screen, save it, and redraw.
 // `force` skips the per-section age check for the listed sections.
@@ -184,7 +219,11 @@ export async function refreshWidgets(
   getToken: () => Promise<string | null>,
   opts: { force?: Section[] } = {},
 ): Promise<void> {
-  if (!isAndroid || running) return;
+  if (!isAndroid) return;
+  if (running) {
+    queued = { getToken, force: [...new Set([...(queued?.force ?? []), ...(opts.force ?? [])])] };
+    return;
+  }
   running = true;
   try {
     const placed = await placedWidgets();
@@ -209,6 +248,7 @@ export async function refreshWidgets(
         if (wanted.has('bills')) snap.bills = { at: now, data: billsFrom(raw) };
       }));
     }
+    if (stale('notes')) tasks.push(loadNotes(token).then(d => { snap.notes = { at: now, data: d }; }));
     if (stale('jobs')) tasks.push(loadJobs(token).then(d => { snap.jobs = { at: now, data: d }; }));
     if (wanted.has('news')) {
       // Every tab currently shown by a Headlines widget (usually just Top).
@@ -229,6 +269,9 @@ export async function refreshWidgets(
     // Widgets are best-effort; never surface errors to the app.
   } finally {
     running = false;
+    const next = queued;
+    queued = null;
+    if (next) void refreshWidgets(next.getToken, { force: next.force });
   }
 }
 

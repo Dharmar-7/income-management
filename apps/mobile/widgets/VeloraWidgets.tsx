@@ -7,7 +7,7 @@ import { TOGGLE_HABIT, rollHabits, dueToday, shownStreak } from './habitTaps';
 import {
   NEWS_CATEGORIES, newsFor,
   type NewsCategory, type WidgetName, type WidgetSnapshot, type TodayData, type HabitsData, type HabitItem,
-  type SafetyData, type BillItem, type JobsData, type NewsData,
+  type SafetyData, type BillItem, type JobsData, type NewsData, type NotesData, type NoteItem,
 } from './snapshot';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -425,9 +425,250 @@ function News({ p, cat, news, refreshing }: {
   );
 }
 
+
+// ─── Notes ───────────────────────────────────────────────────────────────────
+// Reads like the app: notes are pastel "paper" with dark ink in light AND dark
+// mode. It adapts to its size — 1×1 is a "new note" button, a one-row strip is
+// ＋ plus your latest note, bigger sizes list your notes, and tapping one opens
+// it in full right inside the widget (scrollable). Android widgets can't hold a
+// text box, so ＋ opens Velora's small quick-note card (app/quick-note.tsx),
+// which drops you back on the home screen when you save.
+
+// Custom click actions handled by taskHandler.ts.
+export const OPEN_NOTE = 'OPEN_NOTE';
+export const CLOSE_NOTE = 'CLOSE_NOTE';
+
+const QUICK_NOTE_URI = 'velora://quick-note';
+const noteUri = (id: string) => `velora://notes?open=${encodeURIComponent(id)}`;
+
+const PAPER: Record<string, Hex> = {
+  white: '#ffffff', yellow: '#fef9c3', teal: '#ccfbf1', pink: '#fce7f3', blue: '#dbeafe',
+  purple: '#f3e8ff', orange: '#ffedd5', green: '#dcfce7', mirror: '#f3f4f6',
+};
+const INK: Hex = '#1f2937';
+const INK_MUTED: Hex = '#6b7280';
+const INK_LINE: Hex = '#e5e7eb';
+const paper = (color: string): Hex => PAPER[color] ?? PAPER.white;
+
+interface Size { width: number; height: number }
+
+function noteTitle(n: NoteItem): string {
+  if (n.locked) return n.title || 'Locked note';
+  return n.title || n.text.split('\n').find(l => l.trim()) || 'Untitled note';
+}
+
+// Body text under the title (skips the first line when it stood in as the title).
+function noteBody(n: NoteItem): string {
+  if (n.locked) return '';
+  if (n.title) return n.text;
+  const lines = n.text.split('\n');
+  const first = lines.findIndex(l => l.trim());
+  return lines.slice(first + 1).join('\n').trim();
+}
+
+function reminderLabel(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime()) || d.getTime() < Date.now()) return '';
+  return `⏰ ${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+function PlusButton({ p, big }: { p: Palette; big?: boolean }) {
+  return (
+    <FlexWidget
+      style={{
+        backgroundColor: p.primary, borderRadius: big ? 18 : 14, alignItems: 'center', justifyContent: 'center',
+        paddingHorizontal: big ? 0 : 10, paddingVertical: big ? 0 : 4,
+        ...(big ? { width: 44, height: 44 } : {}),
+      }}
+      {...open(QUICK_NOTE_URI)}
+    >
+      <TextWidget text={big ? '＋' : '＋ Note'} style={{ fontSize: big ? 22 : 13, fontWeight: '700', color: p.onPrimary }} />
+    </FlexWidget>
+  );
+}
+
+function NoteCard({ n, lines }: { n: NoteItem; lines: number }) {
+  const body = noteBody(n);
+  const meta = [n.pinned ? '📌' : '', n.images ? `🖼 ${n.images}` : '', reminderLabel(n.reminderAt)].filter(Boolean).join('  ');
+  return (
+    // Outer row = spacing between cards (list items can't have margins).
+    <FlexWidget
+      style={{ width: 'match_parent', paddingBottom: 6 }}
+      {...(n.locked ? open(noteUri(n.id)) : { clickAction: OPEN_NOTE, clickActionData: { id: n.id } })}
+    >
+      <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', backgroundColor: paper(n.color), borderRadius: 12, padding: 10 }}>
+        <TextWidget
+          text={`${n.locked ? '🔒 ' : ''}${noteTitle(n)}`}
+          maxLines={2} truncate="END"
+          style={{ fontSize: 14, fontWeight: '700', color: INK }}
+        />
+        {n.locked
+          ? <TextWidget text="Tap to unlock in Velora" style={{ fontSize: 12, color: INK_MUTED, marginTop: 2 }} />
+          : body
+            ? <TextWidget text={body} maxLines={lines} truncate="END" style={{ fontSize: 13, color: INK, marginTop: 3 }} />
+            : null}
+        {meta ? <TextWidget text={meta} maxLines={1} style={{ fontSize: 11, color: INK_MUTED, marginTop: 4 }} /> : null}
+      </FlexWidget>
+    </FlexWidget>
+  );
+}
+
+function NotesEmpty({ p, text }: { p: Palette; text: string }) {
+  return (
+    <FlexWidget style={{ width: 'match_parent', flex: 1, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
+      <TextWidget text={text} maxLines={3} style={{ fontSize: 13, color: p.muted, textAlign: 'center' }} />
+    </FlexWidget>
+  );
+}
+
+// One note, in full, scrollable — "opened" on the home screen.
+function NoteReader({ p, n, at }: { p: Palette; n: NoteItem; at: number }) {
+  const body = noteBody(n);
+  const lines = body ? body.split('\n').slice(0, 120) : [];
+  const meta = [n.images ? `🖼 ${n.images} image${n.images === 1 ? '' : 's'}` : '', reminderLabel(n.reminderAt)].filter(Boolean).join('  ·  ');
+  return (
+    <FlexWidget
+      style={{ height: 'match_parent', width: 'match_parent', backgroundColor: p.bg, borderRadius: 20, padding: 10, flexDirection: 'column' }}
+    >
+      <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center' }}>
+        <FlexWidget style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: p.card }} clickAction={CLOSE_NOTE}>
+          <TextWidget text="‹ Notes" style={{ fontSize: 12, fontWeight: '700', color: p.primary }} />
+        </FlexWidget>
+        <FlexWidget style={{ flex: 1, marginLeft: 8 }}>
+          <TextWidget text={`edited ${ago(Date.parse(n.updatedAt) || at)}`} maxLines={1} style={{ fontSize: 11, color: p.faint }} />
+        </FlexWidget>
+        <FlexWidget style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: p.card }} {...open(noteUri(n.id))}>
+          <TextWidget text="Edit ✎" style={{ fontSize: 12, fontWeight: '700', color: p.primary }} />
+        </FlexWidget>
+      </FlexWidget>
+
+      <FlexWidget
+        style={{ width: 'match_parent', flex: 1, marginTop: 8, backgroundColor: paper(n.color), borderRadius: 14, paddingHorizontal: 12, paddingTop: 10, flexDirection: 'column' }}
+      >
+        <TextWidget text={`${n.pinned ? '📌 ' : ''}${noteTitle(n)}`} maxLines={3} truncate="END" style={{ fontSize: 16, fontWeight: '700', color: INK }} />
+        <ListWidget style={{ height: 'match_parent', width: 'match_parent', marginTop: 6 }}>
+          {lines.map((l, i) => (
+            <FlexWidget key={i} style={{ width: 'match_parent', paddingBottom: l.trim() ? 2 : 6 }} {...open(noteUri(n.id))}>
+              {l.trim() ? <TextWidget text={l} style={{ fontSize: 14, color: INK }} /> : <TextWidget text=" " style={{ fontSize: 4 }} />}
+            </FlexWidget>
+          ))}
+          {!lines.length ? (
+            <FlexWidget key="empty" style={{ width: 'match_parent', paddingVertical: 4 }} {...open(noteUri(n.id))}>
+              <TextWidget text="No text in this note." style={{ fontSize: 13, color: INK_MUTED }} />
+            </FlexWidget>
+          ) : null}
+          {(meta || n.cut) ? (
+            <FlexWidget key="meta" style={{ width: 'match_parent', paddingTop: 8, paddingBottom: 10, borderTopWidth: 1, borderTopColor: INK_LINE, marginTop: 6 }} {...open(noteUri(n.id))}>
+              {n.cut ? <TextWidget text="… open in Velora to read the rest" style={{ fontSize: 12, fontWeight: '700', color: INK_MUTED }} /> : null}
+              {meta ? <TextWidget text={meta} style={{ fontSize: 12, color: INK_MUTED }} /> : null}
+            </FlexWidget>
+          ) : <FlexWidget key="pad" style={{ width: 'match_parent', height: 10 }} />}
+        </ListWidget>
+      </FlexWidget>
+    </FlexWidget>
+  );
+}
+
+function Notes({ p, data, at, size, openId }: { p: Palette; data: NotesData | null; at: number; size: Size; openId: string | null }) {
+  const items = data?.items ?? [];
+  const w = size.width || 250;
+  const h = size.height || 180;
+
+  // 1×1: just the button.
+  if (w < 110 && h < 110) {
+    return (
+      <FlexWidget
+        style={{ height: 'match_parent', width: 'match_parent', backgroundColor: p.bg, borderRadius: 20, alignItems: 'center', justifyContent: 'center', flexDirection: 'column' }}
+        {...open(QUICK_NOTE_URI)}
+      >
+        <TextWidget text="📝" style={{ fontSize: 20 }} />
+        <TextWidget text="＋ Note" style={{ fontSize: 11, fontWeight: '700', color: p.primary, marginTop: 2 }} />
+      </FlexWidget>
+    );
+  }
+
+  // One row tall (2×1 … 4×1): ＋ and your latest note.
+  if (h < 110) {
+    const n = items[0];
+    return (
+      <FlexWidget
+        style={{ height: 'match_parent', width: 'match_parent', backgroundColor: p.bg, borderRadius: 20, padding: 8, flexDirection: 'row', alignItems: 'center', flexGap: 8 }}
+      >
+        <PlusButton p={p} big />
+        {n ? (
+          <FlexWidget
+            style={{ flex: 1, height: 'match_parent', backgroundColor: paper(n.color), borderRadius: 12, paddingHorizontal: 10, justifyContent: 'center', flexDirection: 'column' }}
+            {...open(noteUri(n.id))}
+          >
+            <TextWidget text={`${n.locked ? '🔒 ' : n.pinned ? '📌 ' : ''}${noteTitle(n)}`} maxLines={1} truncate="END" style={{ fontSize: 13, fontWeight: '700', color: INK }} />
+            {noteBody(n) && h >= 60
+              ? <TextWidget text={noteBody(n).replace(/\n+/g, ' · ')} maxLines={1} truncate="END" style={{ fontSize: 12, color: INK_MUTED }} />
+              : null}
+          </FlexWidget>
+        ) : (
+          <FlexWidget style={{ flex: 1 }} {...open(QUICK_NOTE_URI)}>
+            <TextWidget text={data ? 'No notes yet — tap ＋' : 'Open Velora once to load your notes.'} maxLines={2} style={{ fontSize: 12, color: p.muted }} />
+          </FlexWidget>
+        )}
+      </FlexWidget>
+    );
+  }
+
+  // A note opened inside the widget.
+  const opened = openId ? items.find(n => n.id === openId && !n.locked) : undefined;
+  if (opened && w >= 110) return <NoteReader p={p} n={opened} at={at} />;
+
+  // One column wide: ＋ and titles.
+  if (w < 110) {
+    return (
+      <FlexWidget style={{ height: 'match_parent', width: 'match_parent', backgroundColor: p.bg, borderRadius: 20, padding: 8, flexDirection: 'column', alignItems: 'center' }}>
+        <PlusButton p={p} big />
+        <ListWidget style={{ height: 'match_parent', width: 'match_parent', marginTop: 6 }}>
+          {items.map(n => (
+            <FlexWidget key={n.id} style={{ width: 'match_parent', paddingBottom: 4 }} {...open(noteUri(n.id))}>
+              <FlexWidget style={{ width: 'match_parent', backgroundColor: paper(n.color), borderRadius: 8, padding: 6 }}>
+                <TextWidget text={`${n.locked ? '🔒 ' : ''}${noteTitle(n)}`} maxLines={2} truncate="END" style={{ fontSize: 11, fontWeight: '600', color: INK }} />
+              </FlexWidget>
+            </FlexWidget>
+          ))}
+        </ListWidget>
+      </FlexWidget>
+    );
+  }
+
+  // The list.
+  const lines = h >= 320 ? 6 : h >= 220 ? 4 : 2;
+  const more = data && data.total > items.length ? data.total - items.length : 0;
+  return (
+    <FlexWidget
+      style={{ height: 'match_parent', width: 'match_parent', backgroundColor: p.bg, borderRadius: 20, paddingTop: 10, paddingHorizontal: 10, paddingBottom: 4, flexDirection: 'column' }}
+    >
+      <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+        <TextWidget text={`📝 Notes${data ? ` · ${data.total}` : ''}`} style={{ fontSize: 14, fontWeight: '700', color: p.text }} {...open('velora://notes')} />
+        <PlusButton p={p} />
+      </FlexWidget>
+      {!data
+        ? <NotesEmpty p={p} text="Open Velora once to load your notes." />
+        : items.length === 0
+          ? <NotesEmpty p={p} text="No notes yet. Tap ＋ Note to write one." />
+          : (
+            <ListWidget style={{ height: 'match_parent', width: 'match_parent' }}>
+              {items.map(n => <NoteCard key={n.id} n={n} lines={lines} />)}
+              {more ? (
+                <FlexWidget key="more" style={{ width: 'match_parent', alignItems: 'center', paddingVertical: 8 }} {...open('velora://notes')}>
+                  <TextWidget text={`${more} more in Velora ›`} style={{ fontSize: 12, fontWeight: '700', color: p.primary }} />
+                </FlexWidget>
+              ) : null}
+            </ListWidget>
+          )}
+    </FlexWidget>
+  );
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 
-interface RenderOpts { refreshing: boolean; newsCategory: NewsCategory }
+interface RenderOpts { refreshing: boolean; newsCategory: NewsCategory; openNoteId: string | null; size: Size }
 
 function renderFor(name: WidgetName, s: WidgetSnapshot, hide: boolean, p: Palette, o: RenderOpts): React.JSX.Element {
   if (name === 'VeloraQuickAdd') return <QuickAdd p={p} />;
@@ -437,6 +678,9 @@ function renderFor(name: WidgetName, s: WidgetSnapshot, hide: boolean, p: Palett
   }
   if (!s.signedIn) {
     return <Message p={p} title="Velora" text="Sign in to Velora to see this widget." />;
+  }
+  if (name === 'VeloraNotes') {
+    return <Notes p={p} data={s.notes?.data ?? null} at={s.notes?.at ?? Date.now()} size={o.size} openId={o.openNoteId} />;
   }
   const loading = (title: string) => <Message p={p} title={title} text="Open Velora once to load this." />;
   switch (name) {
@@ -452,8 +696,13 @@ function renderFor(name: WidgetName, s: WidgetSnapshot, hide: boolean, p: Palett
 
 export function renderWidget(
   name: WidgetName, s: WidgetSnapshot, hide: boolean,
-  opts: { refreshing?: boolean; newsCategory?: NewsCategory } = {},
+  opts: { refreshing?: boolean; newsCategory?: NewsCategory; openNoteId?: string | null; size?: Size } = {},
 ): WidgetRepresentation {
-  const o: RenderOpts = { refreshing: opts.refreshing ?? false, newsCategory: opts.newsCategory ?? 'top' };
+  const o: RenderOpts = {
+    refreshing: opts.refreshing ?? false,
+    newsCategory: opts.newsCategory ?? 'top',
+    openNoteId: opts.openNoteId ?? null,
+    size: opts.size ?? { width: 250, height: 180 },
+  };
   return { light: renderFor(name, s, hide, LIGHT, o), dark: renderFor(name, s, hide, DARK, o) };
 }

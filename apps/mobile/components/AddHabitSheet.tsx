@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Modal,
   View,
   Text,
@@ -17,6 +18,10 @@ import AppAlert from '@/components/AppAlert';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 import { HABIT_COLORS, type HabitColorKey } from '@/lib/habitColors';
+import IconButton from '@/components/IconButton';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hSuccess, hError } from '@/lib/haptics';
 
 // The fields the form needs to pre-fill when editing a habit.
 export interface EditingHabit {
@@ -35,12 +40,13 @@ interface Props {
   onSuccess: () => void;
   editing?: EditingHabit | null;
   onDelete?: () => void; // shown only when editing — parent confirms + deletes
+  onArchive?: () => void; // shown only when editing — hides it, keeps its history
 }
 
 const ICON_CHOICES = ['✅', '💪', '📖', '🤖', '🗣️', '📈', '🎬', '😴', '🧘', '💧', '🏃', '🎯', '🎨', '🎸'];
 const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']; // index 0=Sun … 6=Sat
 
-export default function AddHabitSheet({ visible, onClose, onSuccess, editing, onDelete }: Props) {
+export default function AddHabitSheet({ visible, onClose, onSuccess, editing, onDelete, onArchive }: Props) {
   const { getToken } = useAuth();
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
@@ -61,13 +67,25 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
     setScheduleDays(prev => (prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d].sort()));
   }
 
+  const [tried, setTried] = useState(false); // Save tapped → inline hints
+  const noteRef = useRef<TextInput>(null);
+
+  // The values the form opened with; "dirty" = anything differs.
+  const initial = useRef({ name, icon, color, weeklyTarget, days: scheduleDays.join(','), note }).current;
+  const dirty = !loading && (
+    name !== initial.name || icon !== initial.icon || color !== initial.color ||
+    weeklyTarget !== initial.weeklyTarget || scheduleDays.join(',') !== initial.days || note !== initial.note
+  );
+  const guard = useDiscardGuard(dirty, onClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
+
+  const nameError = name.trim() ? '' : 'Give your habit a name';
+  const daysError = scheduleDays.length ? '' : 'Pick at least one day';
+
   async function handleSubmit() {
-    if (!name.trim()) {
-      setAlertInfo({ title: 'Missing name', message: 'Give your habit a name.' });
-      return;
-    }
-    if (scheduleDays.length === 0) {
-      setAlertInfo({ title: 'Pick days', message: 'Select at least one day for this habit.' });
+    if (nameError || daysError) {
+      setTried(true);
+      hError();
       return;
     }
 
@@ -87,6 +105,7 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
       } else {
         await apiFetch('/habits', token!, { method: 'POST', body: JSON.stringify(body) });
       }
+      hSuccess();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -101,25 +120,26 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
 
   return (
     <>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal visible={visible} animationType="slide" transparent onRequestClose={guard.requestClose}>
         <View style={styles.modalRoot}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={guard.requestClose} />
 
-          <View
+          <Animated.View
             style={[
               styles.sheet,
               {
                 paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24),
                 marginBottom: keyboardHeight,
               },
+              drag.sheetStyle,
             ]}
           >
-            <View style={styles.handle} />
-            <View style={styles.header}>
-              <Text style={styles.title}>{isEdit ? 'Edit Habit' : '+ New Habit'}</Text>
-              <TouchableOpacity onPress={onClose}>
-                <Text style={styles.closeBtn}>✕</Text>
-              </TouchableOpacity>
+            <View {...drag.handlers}>
+              <View style={styles.handle} />
+              <View style={styles.header}>
+                <Text style={styles.title}>{isEdit ? 'Edit Habit' : '+ New Habit'}</Text>
+                <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textFaint} style={{ marginRight: -10 }} />
+              </View>
             </View>
 
             <ScrollView
@@ -153,9 +173,11 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
                   onChangeText={setName}
                   placeholder="e.g. Workout, AI Learning"
                   placeholderTextColor={c.textFaint}
-                  style={styles.input}
+                  style={[styles.input, tried && !!nameError && styles.inputError]}
                   maxLength={120}
+                  returnKeyType="done"
                 />
+                {tried && !!nameError && <Text style={styles.errorHint}>{nameError}</Text>}
               </View>
 
               {/* Color picker */}
@@ -209,12 +231,15 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
                     );
                   })}
                 </View>
+                {tried && !!daysError && <Text style={styles.errorHint}>{daysError}</Text>}
               </View>
 
               {/* Note */}
               <View style={styles.field}>
                 <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
                 <TextInput
+                  ref={noteRef}
+                  returnKeyType="done"
                   value={note}
                   onChangeText={setNote}
                   placeholder="e.g. 45 min deep work before office"
@@ -225,7 +250,7 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
               </View>
 
               <TouchableOpacity
-                style={[styles.submitBtn, loading && { opacity: 0.6 }]}
+                style={[styles.submitBtn, (loading || !!nameError || !!daysError) && { opacity: 0.5 }]}
                 onPress={handleSubmit}
                 disabled={loading}
               >
@@ -235,15 +260,30 @@ export default function AddHabitSheet({ visible, onClose, onSuccess, editing, on
                 }
               </TouchableOpacity>
 
+              {isEdit && onArchive && (
+                <TouchableOpacity
+                  style={styles.archiveBtn}
+                  onPress={onArchive}
+                  disabled={loading}
+                  accessibilityLabel="Archive habit"
+                  accessibilityHint="Hides it from your board and keeps its history"
+                >
+                  <Text style={styles.archiveText}>🗄️ Archive Habit</Text>
+                </TouchableOpacity>
+              )}
               {isEdit && onDelete && (
                 <TouchableOpacity style={styles.deleteBtn} onPress={onDelete} disabled={loading}>
                   <Text style={styles.deleteText}>🗑️ Delete Habit</Text>
                 </TouchableOpacity>
               )}
+              {isEdit && (onArchive || onDelete) && (
+                <Text style={styles.archiveHint}>Archive hides it and keeps its history. Delete removes it for good.</Text>
+              )}
             </ScrollView>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
+      {guard.discardAlert}
 
       <AppAlert
         visible={alertInfo !== null}
@@ -275,7 +315,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     alignItems: 'center', marginBottom: 16,
   },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   field: { marginBottom: 14 },
   label: { fontSize: 12, fontWeight: '500', color: c.textMuted, marginBottom: 6 },
@@ -284,6 +323,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 12,
     fontSize: 14, color: c.text, backgroundColor: c.inputBg,
   },
+
+  inputError: { borderColor: c.danger },
+  errorHint: { fontSize: 12, color: c.danger, marginTop: 5, marginLeft: 2 },
 
   iconChip: {
     width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
@@ -323,4 +365,10 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     borderWidth: 1, borderColor: c.danger,
   },
   deleteText: { color: c.danger, fontSize: 14, fontWeight: '700' },
+  archiveBtn: {
+    borderRadius: 14, paddingVertical: 14, alignItems: 'center', marginTop: 10,
+    borderWidth: 1, borderColor: c.cardBorder,
+  },
+  archiveText: { color: c.text, fontSize: 14, fontWeight: '700' },
+  archiveHint: { color: c.textFaint, fontSize: 11, textAlign: 'center', marginTop: 8 },
 });

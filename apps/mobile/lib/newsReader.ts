@@ -61,22 +61,26 @@ export function useArticle(url: string | undefined) {
   });
 }
 
-// Tabs' default "back" jumps to Home; the reader returns to where it came from.
-// The hardware-back handler is active only while the reader is focused (tab
-// screens stay mounted, so a plain effect would hijack back everywhere).
+// Tabs use backBehavior="history", so plain back already returns to wherever the
+// reader was opened from (News / Saved / Watchlist). The fallback `from` target is
+// only for when there's no history (opened from the Headlines widget / a link):
+// then both the in-screen back and Android back go to that list instead of
+// leaving the app. The hardware-back handler is active only while the reader is
+// focused (tab screens stay mounted, so a plain effect would hijack back everywhere).
 export function useReaderBack(from: string | undefined) {
   const router = useRouter();
   const target: Href = from === 'saved' ? '/saved' : from === 'watchlist' ? '/watchlist' : '/news';
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (router.canGoBack()) return false; // default history back
         router.navigate(target);
         return true;
       });
       return () => sub.remove();
     }, [router, target]),
   );
-  return () => router.navigate(target);
+  return () => (router.canGoBack() ? router.back() : router.navigate(target));
 }
 
 export function readingMinutes(words: number): number {

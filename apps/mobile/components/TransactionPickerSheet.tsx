@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 import {
-  Modal, View, Text, TextInput, TouchableOpacity, ScrollView,
+  Animated, Modal, View, Text, TextInput, TouchableOpacity, ScrollView,
   ActivityIndicator, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
 import { apiFetch } from '@/lib/api';
 import { useTheme } from '@/context/ThemeContext';
+import IconButton from '@/components/IconButton';
+import { useSheetDrag } from '@/lib/useSheetDrag';
 import type { Theme } from '@/lib/theme';
 
 // Debounce a rapidly-changing value (search box), so we don't refetch on every keystroke.
@@ -62,6 +64,7 @@ export default function TransactionPickerSheet({
   const { getToken } = useAuth();
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
+  const drag = useSheetDrag(visible, onClose);
   const insets = useSafeAreaInsets();
 
   const [searchInput, setSearchInput] = useState('');
@@ -106,14 +109,16 @@ export default function TransactionPickerSheet({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.modalRoot}>
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+        <Animated.View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) }, drag.sheetStyle]}>
+          <View {...drag.handlers}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>{title ?? 'Link a transaction'}</Text>
               {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
             </View>
-            <TouchableOpacity onPress={onClose}><Text style={styles.closeBtn}>✕</Text></TouchableOpacity>
+            <IconButton icon="✕" label="Close" onPress={onClose} color={c.textFaint} style={{ marginRight: -10 }} />
+          </View>
           </View>
 
           <TextInput
@@ -122,6 +127,8 @@ export default function TransactionPickerSheet({
             placeholder="Search merchant or note…"
             placeholderTextColor={c.textFaint}
             style={styles.search}
+            returnKeyType="search"
+            accessibilityLabel="Search transactions"
           />
 
           <View style={styles.sortRow}>
@@ -157,7 +164,7 @@ export default function TransactionPickerSheet({
           <TouchableOpacity style={styles.noneBtn} onPress={() => onPick(null)}>
             <Text style={styles.noneText}>Skip — don't link a transaction</Text>
           </TouchableOpacity>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -174,7 +181,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
   subtitle: { fontSize: 12, color: c.textMuted, marginTop: 2 },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   search: {
     borderWidth: 1, borderColor: c.inputBorder, borderRadius: 12,

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, Modal, Pressable,
-  StyleSheet,
+  View, Text, TouchableOpacity, Modal, Pressable, ScrollView, TextInput,
+  StyleSheet, useWindowDimensions,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
@@ -34,63 +35,72 @@ const LABELS: Record<MainRoute, string> = {
   savings: 'Savings',
 };
 
-// The "More" menu, grouped into worlds so 10 items read as a few scannable
+// The "More" menu, grouped into worlds so the items read as a few scannable
 // sections instead of one flat pile. Titles are labels only — tapping an item
-// still jumps straight to that screen (no intermediate hub).
-const MORE_GROUPS = [
+// still jumps straight to that screen. The sheet scrolls, has a search box
+// (label + keywords) and a "Recent" row of the last few places opened.
+type MoreItem = { label: string; icon: string; route?: string; url?: string; keywords?: string };
+type MoreGroup = { title: string; items: MoreItem[] };
+
+const RECENT_KEY = 'velora-more-recent';
+const RECENT_MAX = 4;
+
+const MORE_GROUPS: MoreGroup[] = [
   {
     title: 'Money',
     items: [
-      { label: 'Brain',       icon: '🧠', route: 'brain'       },
-      { label: 'Safety Net',  icon: '🛟', route: 'safety-net' },
-      { label: 'Recurring',   icon: '🔄', route: 'recurring'   },
-      { label: 'Loans',       icon: '🏦', route: 'loans'       },
-      { label: 'Settlements', icon: '🤝', route: 'settlements' },
-      { label: 'Reports',     icon: '📊', route: 'reports'     },
-      { label: 'Coach',       icon: '🧭', route: 'coach'       },
-      { label: 'Stock Check', icon: '📈', route: 'stock-check' },
-      { label: 'Import',      icon: '📥', route: 'import'      },
+      { label: 'Brain',       icon: '🧠', route: 'brain',       keywords: 'ask insights planner tax' },
+      { label: 'Invest',      icon: '💹', route: 'invest',      keywords: 'coach stock shares fund mutual etf sip index nav' },
+      { label: 'Safety Net',  icon: '🛟', route: 'safety-net',  keywords: 'emergency runway job loss' },
+      { label: 'Recurring',   icon: '🔄', route: 'recurring',   keywords: 'bills subscription emi' },
+      { label: 'Loans',       icon: '🏦', route: 'loans',       keywords: 'emi debt borrow lend' },
+      { label: 'Settlements', icon: '🤝', route: 'settlements', keywords: 'split friends owe' },
+      { label: 'Reports',     icon: '📊', route: 'reports',     keywords: 'charts summary month' },
+      { label: 'Import',      icon: '📥', route: 'import',      keywords: 'statement pdf sms bank' },
     ],
   },
   {
     title: 'Life',
     items: [
-      { label: 'Habits',   icon: '🔥', route: 'habits'   },
-      { label: 'Calendar', icon: '📅', route: 'calendar' },
-      { label: 'News',     icon: '📰', route: 'news'      },
-      { label: 'LeetCode', icon: '🧩', url: `${WEB_URL}/learn/leetcode-journey.html` },
+      { label: 'Habits',   icon: '🔥', route: 'habits',   keywords: 'streak archive' },
+      { label: 'Calendar', icon: '📅', route: 'calendar', keywords: 'events reminders' },
+      { label: 'News',     icon: '📰', route: 'news',     keywords: 'articles headlines' },
+      { label: 'LeetCode', icon: '🧩', url: `${WEB_URL}/learn/leetcode-journey.html`, keywords: 'dsa study code' },
     ],
   },
   {
     title: 'Vault',
     items: [
-      { label: 'Saved',     icon: '🔖', route: 'saved'     },
-      { label: 'Notes',     icon: '📝', route: 'notes'     },
-      { label: 'Documents', icon: '🗂️', route: 'documents' },
+      { label: 'Saved',     icon: '🔖', route: 'saved',     keywords: 'bookmarks' },
+      { label: 'Notes',     icon: '📝', route: 'notes',     keywords: 'lock' },
+      { label: 'Documents', icon: '🗂️', route: 'documents', keywords: 'files upload' },
     ],
   },
   {
     title: 'System',
     items: [
-      { label: 'Watchlist', icon: '👀', route: 'watchlist' },
-      { label: 'Guide',    icon: '📖', route: 'guide'    },
-      { label: 'Alerts',   icon: '🔔', route: 'notifications' },
-      { label: 'Settings', icon: '⚙️', route: 'settings' },
+      { label: 'Watchlist', icon: '👀', route: 'watchlist',     keywords: 'companies topics follow' },
+      { label: 'Guide',    icon: '📖', route: 'guide',         keywords: 'help whats new changelog' },
+      { label: 'Alerts',   icon: '🔔', route: 'notifications', keywords: 'notifications push quiet' },
+      { label: 'Settings', icon: '⚙️', route: 'settings',      keywords: 'theme dark light profile' },
     ],
   },
 ];
 
 // Shown only when the Job Finder is enabled in Settings (opt-in), inserted after "Life".
-const CAREER_GROUP = {
+const CAREER_GROUP: MoreGroup = {
   title: 'Career',
   items: [
-    { label: 'Jobs', icon: '💼', route: 'jobs' },
-    { label: 'ATS Check', icon: '🎯', route: 'ats' },
+    { label: 'Jobs', icon: '💼', route: 'jobs', keywords: 'work career apply' },
+    { label: 'ATS Check', icon: '🎯', route: 'ats', keywords: 'resume cv' },
   ],
 };
 
 export default function GlowStripTabBar({ state, navigation }: BottomTabBarProps) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [recent, setRecent] = useState<string[]>([]);
+  const { height: screenH } = useWindowDimensions();
   const { scheme } = useTheme();
   const dark = scheme === 'dark';
   const insets = useSafeAreaInsets();
@@ -112,6 +122,68 @@ export default function GlowStripTabBar({ state, navigation }: BottomTabBarProps
     ? [...scoped.slice(0, 2), CAREER_GROUP, ...scoped.slice(2)]
     : scoped;
 
+  useEffect(() => {
+    AsyncStorage.getItem(RECENT_KEY)
+      .then(v => { if (v) setRecent(JSON.parse(v)); })
+      .catch(() => {});
+  }, []);
+
+  const allItems = groups.flatMap(g => g.items.map(i => ({ ...i, group: g.title })));
+  // Only recents that are still in the menu (e.g. Jobs turned off since).
+  const recentItems = recent
+    .map(label => allItems.find(i => i.label === label))
+    .filter((i): i is (typeof allItems)[number] => !!i);
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(
+    () => (q ? allItems.filter(i => `${i.label} ${i.keywords ?? ''} ${i.group}`.toLowerCase().includes(q)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [q, jobsEnabled, emergencyEnabled],
+  );
+
+  function closeMenu() {
+    setOpen(false);
+    setQuery('');
+  }
+
+  function openItem(item: MoreItem) {
+    closeMenu();
+    const next = [item.label, ...recent.filter(l => l !== item.label)].slice(0, RECENT_MAX);
+    setRecent(next);
+    AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+    if (item.url) {
+      WebBrowser.openBrowserAsync(item.url, {
+        toolbarColor: '#1a0f1f',
+        presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+      }).catch(() => {});
+    } else if (item.route) jumpTo(item.route);
+  }
+
+  const renderGrid = (items: MoreItem[]) => (
+    <View style={s.pgrid}>
+      {items.map(item => (
+        <TouchableOpacity
+          key={item.label}
+          style={[s.pitem, dark ? s.pitemDark : s.pitemLight]}
+          onPress={() => openItem(item)}
+          accessibilityLabel={item.label}
+        >
+          <Text style={s.picon}>{item.icon}</Text>
+          <Text
+            style={[s.plabel, { color: dark ? 'rgba(255,255,255,0.85)' : '#374151' }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {item.label}
+          </Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+
+  const sectionTitle = (t: string) => (
+    <Text style={[s.psectionTitle, { color: dark ? 'rgba(255,255,255,0.5)' : '#9ca3af' }]}>{t}</Text>
+  );
+
   function jumpTo(name: string) {
     const target = state.routes.find(r => r.name === name);
     if (!target) return;
@@ -128,44 +200,51 @@ export default function GlowStripTabBar({ state, navigation }: BottomTabBarProps
   return (
     <>
       {/* ── more popup ── */}
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={s.overlay} onPress={() => setOpen(false)}>
-          <View style={[s.popup, { bottom: bottom + 80 }, dark ? s.popupDark : s.popupLight]}>
-            {groups.map(group => (
-              <View key={group.title} style={s.psection}>
-                <Text style={[s.psectionTitle, { color: dark ? 'rgba(255,255,255,0.5)' : '#9ca3af' }]}>
-                  {group.title}
-                </Text>
-                <View style={s.pgrid}>
-                  {group.items.map(item => (
-                    <TouchableOpacity
-                      key={item.label}
-                      style={[
-                        s.pitem,
-                        dark ? s.pitemDark : s.pitemLight,
-                        // A lone item stretches full width so it doesn't look stranded.
-                        group.items.length === 1 && s.pitemFull,
-                      ]}
-                      onPress={() => {
-                        setOpen(false);
-                        if ('url' in item && item.url) {
-                          WebBrowser.openBrowserAsync(item.url, {
-                            toolbarColor: '#1a0f1f',
-                            presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
-                          }).catch(() => {});
-                        } else if ('route' in item && item.route) jumpTo(item.route);
-                      }}
-                    >
-                      <Text style={s.picon}>{item.icon}</Text>
-                      <Text style={[s.plabel, { color: dark ? 'rgba(255,255,255,0.85)' : '#374151' }]}>
-                        {item.label}
-                      </Text>
-                    </TouchableOpacity>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={closeMenu}>
+        <Pressable style={s.overlay} onPress={closeMenu}>
+          <Pressable
+            onPress={() => {}}
+            style={[s.popup, { bottom: bottom + 80, maxHeight: screenH * 0.72 }, dark ? s.popupDark : s.popupLight]}
+          >
+            <TextInput
+              style={[
+                s.search,
+                dark
+                  ? { backgroundColor: 'rgba(255,255,255,0.06)', borderColor: 'rgba(255,255,255,0.1)', color: '#fff' }
+                  : { backgroundColor: 'rgba(0,0,0,0.04)', borderColor: 'rgba(0,0,0,0.08)', color: '#111827' },
+              ]}
+              placeholder="🔎  Search — e.g. fund, loans, habits"
+              placeholderTextColor={dark ? 'rgba(255,255,255,0.4)' : '#9ca3af'}
+              value={query}
+              onChangeText={setQuery}
+              autoCorrect={false}
+              returnKeyType="search"
+              onSubmitEditing={() => { if (matches[0]) openItem(matches[0]); }}
+              accessibilityLabel="Search the menu"
+            />
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              {q ? (
+                matches.length ? renderGrid(matches) : (
+                  <Text style={[s.pempty, { color: dark ? 'rgba(255,255,255,0.5)' : '#9ca3af' }]}>Nothing matches “{query.trim()}”.</Text>
+                )
+              ) : (
+                <>
+                  {recentItems.length > 0 && (
+                    <View style={s.psection}>
+                      {sectionTitle('Recent')}
+                      {renderGrid(recentItems)}
+                    </View>
+                  )}
+                  {groups.map(group => (
+                    <View key={group.title} style={s.psection}>
+                      {sectionTitle(group.title)}
+                      {renderGrid(group.items)}
+                    </View>
                   ))}
-                </View>
-              </View>
-            ))}
-          </View>
+                </>
+              )}
+            </ScrollView>
+          </Pressable>
         </Pressable>
       </Modal>
 
@@ -180,7 +259,14 @@ export default function GlowStripTabBar({ state, navigation }: BottomTabBarProps
           <TabItem icon={ICONS.transactions} label={LABELS.transactions} active={active === 'transactions'} dark={dark} onPress={() => jumpTo('transactions')} />
 
           {/* Crystal gem — centre tab */}
-          <TouchableOpacity style={s.ti} onPress={() => { hSelect(); setOpen(o => !o); }} activeOpacity={0.7}>
+          <TouchableOpacity
+            style={s.ti}
+            onPress={() => { hSelect(); setOpen(o => !o); }}
+            activeOpacity={0.7}
+            accessibilityRole="tab"
+            accessibilityLabel={unseenCount > 0 ? 'More, new updates' : 'More'}
+            accessibilityState={{ selected: gemActive, expanded: open }}
+          >
             <View style={s.ic}>
               {(gemActive || open) && <View style={s.arc} pointerEvents="none" />}
               <View style={(gemActive || open) ? s.iconGrow : undefined}>
@@ -190,7 +276,7 @@ export default function GlowStripTabBar({ state, navigation }: BottomTabBarProps
               {unseenCount > 0 && !open && <View style={s.newBadge} pointerEvents="none" />}
             </View>
             <View style={[s.dot, (gemActive || open) && s.dotActive]} />
-            <Text style={[s.tabLabel, { color: (gemActive || open) ? '#6366f1' : dark ? 'rgba(255,255,255,0.75)' : '#52525b' }]}>
+            <Text numberOfLines={1} style={[s.tabLabel, { color: (gemActive || open) ? '#6366f1' : dark ? 'rgba(255,255,255,0.75)' : '#52525b' }]}>
               More
             </Text>
           </TouchableOpacity>
@@ -207,13 +293,20 @@ function TabItem({
   icon, label, active, dark, onPress,
 }: { icon: string; label: string; active: boolean; dark: boolean; onPress: () => void }) {
   return (
-    <TouchableOpacity style={s.ti} onPress={onPress} activeOpacity={0.7}>
+    <TouchableOpacity
+      style={s.ti}
+      onPress={onPress}
+      activeOpacity={0.7}
+      accessibilityRole="tab"
+      accessibilityLabel={label === 'Txns' ? 'Transactions' : label}
+      accessibilityState={{ selected: active }}
+    >
       <View style={s.ic}>
         {active && <View style={s.arc} pointerEvents="none" />}
         <Text style={[s.emoji, active && s.iconGrow]}>{icon}</Text>
       </View>
       <View style={[s.dot, active && s.dotActive]} />
-      <Text style={[s.tabLabel, { color: active ? '#6366f1' : dark ? 'rgba(255,255,255,0.75)' : '#52525b' }]}>
+      <Text numberOfLines={1} style={[s.tabLabel, { color: active ? '#6366f1' : dark ? 'rgba(255,255,255,0.75)' : '#52525b' }]}>
         {label}
       </Text>
     </TouchableOpacity>
@@ -242,14 +335,14 @@ const s = StyleSheet.create({
   },
   ti: {
     alignItems: 'center',
-    gap: 3,
+    gap: 2,
     minWidth: 54,
   },
   ic: {
     // Fixed icon box keeps the touch target/layout identical across states.
     // NO overflow:hidden / borderRadius here — the active marker is the arc that
     // floats just ABOVE this box, and overflow:hidden would clip it away.
-    width: 50, height: 32,
+    width: 50, height: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -294,9 +387,9 @@ const s = StyleSheet.create({
     elevation: 4,
   },
   tabLabel: {
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: '600',
-    letterSpacing: 0.2,
+    letterSpacing: 0.1,
   },
 
   /* popup */
@@ -346,17 +439,24 @@ const s = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
+  // 4 across: compact tiles so every section fits without a long scroll.
   pitem: {
-    width: '31%',
+    width: '23%',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 12,
+    gap: 3,
+    paddingVertical: 9,
+    paddingHorizontal: 2,
     borderRadius: 12,
     borderWidth: 1,
   },
   pitemDark:  { backgroundColor: 'rgba(255,255,255,0.04)', borderColor: 'rgba(255,255,255,0.07)' },
   pitemLight: { backgroundColor: 'rgba(99,102,241,0.06)',  borderColor: 'rgba(99,102,241,0.12)'  },
-  pitemFull:  { width: '100%' },
-  picon:  { fontSize: 22 },
-  plabel: { fontSize: 11, fontWeight: '700' },
+  picon:  { fontSize: 20 },
+  plabel: { fontSize: 10.5, fontWeight: '700' },
+  search: {
+    borderWidth: 1, borderRadius: 12,
+    paddingHorizontal: 12, paddingVertical: 9,
+    fontSize: 14, marginBottom: 10,
+  },
+  pempty: { fontSize: 13, textAlign: 'center', paddingVertical: 18 },
 });

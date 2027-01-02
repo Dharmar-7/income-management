@@ -19,6 +19,9 @@ import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
 import { habitColor } from '@/lib/habitColors';
 import { hSelect } from '@/lib/haptics';
+import { useToast } from '@/context/ToastContext';
+import ErrorState from '@/components/ErrorState';
+import { SkeletonCard } from '@/components/Skeleton';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type CheckStatus = 'DONE' | 'PARTIAL' | null;
@@ -37,6 +40,12 @@ interface HabitRow {
   currentStreak: number;
   longestStreak: number;
   today: CheckStatus;
+}
+
+// A habit put away with Archive (GET /habits/archived): off the board, history kept.
+interface ArchivedHabit {
+  id: string; name: string; icon: string; color: string;
+  archivedAt: string; totalCheckins: number; longestStreak: number;
 }
 
 interface Board {
@@ -101,7 +110,9 @@ export default function HabitsScreen() {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const queryClient = useQueryClient();
+  const toast = useToast();
   const today = useMemo(() => localToday(), []);
+  const [showArchived, setShowArchived] = useState(false);
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<HabitRow | null>(null);
@@ -143,6 +154,20 @@ export default function HabitsScreen() {
 
   const board = boardQuery.data;
   const habits = board?.habits ?? [];
+
+  // Archived habits load only when the list is opened — or when the board is
+  // empty, to tell "archived everything" apart from "never had any".
+  // Key sits under ['habits'] so every invalidate() refreshes it too.
+  const archivedQuery = useQuery({
+    queryKey: ['habits', 'archived', today],
+    queryFn: async () => {
+      const token = await getToken();
+      return apiFetch<ArchivedHabit[]>(`/habits/archived?today=${today}`, token!);
+    },
+    enabled: showArchived || (!!board && habits.length === 0),
+    staleTime: 2 * 60 * 1000,
+  });
+  const archived = archivedQuery.data;
 
   function invalidate() {
     queryClient.invalidateQueries({ queryKey: ['habits'] });
@@ -220,10 +245,57 @@ export default function HabitsScreen() {
     }
   }
 
-  function deleteHabit(h: HabitRow) {
+  async function setArchivedFlag(id: string, isArchived: boolean) {
+    const token = await getToken();
+    await apiFetch(`/habits/${id}`, token!, { method: 'PATCH', body: JSON.stringify({ isArchived }) });
+  }
+
+  // Archive: off the board straight away, history kept, with Undo.
+  async function archiveHabit(h: { id: string; name: string }) {
+    hSelect();
+    queryClient.setQueriesData<Board>({ queryKey: ['habits'] }, prev =>
+      prev?.habits ? { ...prev, habits: prev.habits.filter(x => x.id !== h.id) } : prev);
+    try {
+      await setArchivedFlag(h.id, true);
+      toast.show(`Archived "${h.name}" — history kept`, {
+        actionLabel: 'Undo',
+        onAction: () => { void restoreHabit(h, true); },
+      });
+    } catch {
+      toast.show('Could not archive the habit.', { type: 'error' });
+    } finally {
+      invalidate();
+    }
+  }
+
+  async function restoreHabit(h: { id: string; name: string }, quiet = false) {
+    try {
+      await setArchivedFlag(h.id, false);
+      if (!quiet) toast.show(`Restored "${h.name}"`);
+    } catch {
+      toast.show('Could not restore the habit.', { type: 'error' });
+    } finally {
+      invalidate();
+    }
+  }
+
+  // Long-press a habit → the safe option (Archive). Deleting for good is in
+  // the habit's edit sheet or the Archived list.
+  function askArchive(h: HabitRow) {
+    setAlertData({
+      title: 'Archive Habit',
+      message: `Hide "${h.name}" from your board? Its history and streak days are kept, and you can restore it any time from Archived habits. To delete it for good, open the habit.`,
+      confirmLabel: 'Archive',
+      onConfirm: () => { void archiveHabit(h); },
+    });
+  }
+
+  function deleteHabit(h: { id: string; name: string }, fromArchive = false) {
     setAlertData({
       title: 'Delete Habit',
-      message: `Delete "${h.name}" and all its check-ins? This cannot be undone.`,
+      message: fromArchive
+        ? `Delete "${h.name}" and all its check-ins for good? This cannot be undone, and days where this was your only activity drop out of your overall streak.`
+        : `Delete "${h.name}" and all its check-ins? This cannot be undone. To hide it but keep its history and streak days, use Archive instead.`,
       confirmLabel: 'Delete',
       confirmDestructive: true,
       onConfirm: async () => {
@@ -264,16 +336,24 @@ export default function HabitsScreen() {
             setEditing(null);
             deleteHabit(h); // opens the confirm dialog
           } : undefined}
+          onArchive={editing ? () => {
+            const h = editing;
+            setSheetOpen(false);
+            setEditing(null);
+            void archiveHabit(h);
+          } : undefined}
         />
       )}
 
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={boardQuery.isFetching} onRefresh={() => boardQuery.refetch()} />}
+        refreshControl={<RefreshControl refreshing={boardQuery.isRefetching && !boardQuery.isLoading} onRefresh={() => invalidate()} tintColor={c.primary} />}
       >
         {boardQuery.isLoading ? (
-          <View style={styles.loading}><ActivityIndicator color={c.primary} /></View>
+          <View style={{ gap: 10 }}>{[1, 2, 3].map(i => <SkeletonCard key={i} />)}</View>
+        ) : boardQuery.isError && !board ? (
+          <ErrorState what="your habits" onRetry={() => boardQuery.refetch()} />
         ) : (
           <>
             {/* ── Daily Scoreboard ─────────────────────────────────────── */}
@@ -295,7 +375,15 @@ export default function HabitsScreen() {
               </Text>
             </View>
 
-            {habits.length === 0 ? (
+            {habits.length === 0 && (archived?.length ?? 0) > 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>🗄️ All your habits are archived</Text>
+                <Text style={styles.emptyHint}>Restore one from Archived habits below, or add a new one.</Text>
+                <TouchableOpacity style={styles.seedBtn} onPress={() => { setEditing(null); setSheetOpen(true); }}>
+                  <Text style={styles.seedBtnText}>+ Add habit</Text>
+                </TouchableOpacity>
+              </View>
+            ) : habits.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyText}>No habits yet.</Text>
                 <Text style={styles.emptyHint}>Start with the 7 Life OS habits, or add your own.</Text>
@@ -310,14 +398,14 @@ export default function HabitsScreen() {
                 {/* ── Weekly Board ───────────────────────────────────────── */}
                 <View style={styles.sectionHeader}>
                   <View style={styles.weekNav}>
-                    <TouchableOpacity style={styles.weekNavBtn} onPress={() => setWeekOffset(o => o - 1)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <TouchableOpacity style={styles.weekNavBtn} onPress={() => setWeekOffset(o => o - 1)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Previous week">
                       <Text style={styles.weekNavArrow}>‹</Text>
                     </TouchableOpacity>
                     {/* Tap the label to jump back to the current week */}
-                    <TouchableOpacity onPress={() => setWeekOffset(0)}>
+                    <TouchableOpacity onPress={() => setWeekOffset(0)} accessibilityRole="button" accessibilityHint="Jumps back to this week">
                       <Text style={styles.sectionTitle}>{weekLabel(weekOffset, board?.days)}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.weekNavBtn} onPress={() => setWeekOffset(o => o + 1)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <TouchableOpacity style={styles.weekNavBtn} onPress={() => setWeekOffset(o => o + 1)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Next week">
                       <Text style={styles.weekNavArrow}>›</Text>
                     </TouchableOpacity>
                   </View>
@@ -361,7 +449,7 @@ export default function HabitsScreen() {
                         <TouchableOpacity
                           style={[styles.labelCell, reordering && styles.labelCellReorder]}
                           onPress={() => { if (!reordering) { setEditing(h); setSheetOpen(true); } }}
-                          onLongPress={() => { if (!reordering) deleteHabit(h); }}
+                          onLongPress={() => { if (!reordering) askArchive(h); }}
                           activeOpacity={reordering ? 1 : 0.6}
                         >
                           <Text style={styles.habitIcon}>{h.icon}</Text>
@@ -452,6 +540,55 @@ export default function HabitsScreen() {
                 })}
               </>
             )}
+            {/* ── Archived habits (history kept; restore or delete for good) ── */}
+            {board && (
+              <View style={styles.archivedWrap}>
+                <TouchableOpacity
+                  style={styles.archivedToggle}
+                  onPress={() => { hSelect(); setShowArchived(s => !s); }}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: showArchived }}
+                >
+                  <Text style={styles.archivedToggleText}>
+                    {showArchived ? '▾' : '▸'}  🗄️ Archived habits{archived ? ` (${archived.length})` : ''}
+                  </Text>
+                </TouchableOpacity>
+                {showArchived && (
+                  !archived ? (
+                    <ActivityIndicator color={c.primary} style={{ marginTop: 8 }} />
+                  ) : archived.length === 0 ? (
+                    <Text style={styles.archivedEmpty}>
+                      Nothing archived. Open a habit and tap 🗄️ Archive to hide it without losing its history.
+                    </Text>
+                  ) : (
+                    archived.map(a => (
+                      <View key={a.id} style={styles.archivedRow}>
+                        <View style={[styles.statIconBox, { backgroundColor: habitColor(a.color).soft, opacity: 0.75 }]}>
+                          <Text style={styles.statIcon}>{a.icon}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.statName} numberOfLines={1}>{a.name}</Text>
+                          <Text style={styles.statSub}>
+                            {a.totalCheckins} check-in{a.totalCheckins === 1 ? '' : 's'} · best {a.longestStreak} · archived{' '}
+                            {new Date(a.archivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                          </Text>
+                        </View>
+                        <TouchableOpacity style={styles.restoreBtn} onPress={() => { hSelect(); void restoreHabit(a); }}>
+                          <Text style={styles.restoreText}>Restore</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => deleteHabit(a, true)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          accessibilityLabel={`Delete ${a.name} for good`}
+                        >
+                          <Text style={styles.archivedDelete}>🗑️</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))
+                  )
+                )}
+              </View>
+            )}
             <View style={{ height: 24 }} />
           </>
         )}
@@ -474,7 +611,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.bg },
   scroll: { flex: 1 },
   content: { padding: 16, gap: 10, paddingBottom: 32 },
-  loading: { paddingVertical: 60, alignItems: 'center' },
 
   // score card
   scoreCard: {
@@ -517,6 +653,17 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   addBtn: { backgroundColor: c.primary, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 6 },
   addBtnText: { color: c.onColor, fontSize: 13, fontWeight: '700' },
 
+  archivedWrap: { marginTop: 18 },
+  archivedToggle: { paddingVertical: 8 },
+  archivedToggleText: { fontSize: 13, fontWeight: '700', color: c.textMuted },
+  archivedEmpty: { fontSize: 12, color: c.textFaint, marginTop: 4 },
+  archivedRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.card,
+    borderRadius: 14, padding: 12, borderWidth: 1, borderColor: c.cardBorder, marginTop: 8,
+  },
+  restoreBtn: { borderWidth: 1, borderColor: c.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  restoreText: { color: c.primary, fontSize: 12, fontWeight: '700' },
+  archivedDelete: { fontSize: 16, paddingHorizontal: 2 },
   emptyCard: { backgroundColor: c.card, borderRadius: 14, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: c.cardBorder, marginTop: 4 },
   emptyText: { fontSize: 15, color: c.text, fontWeight: '700' },
   emptyHint: { fontSize: 12, color: c.textFaint, marginTop: 4, textAlign: 'center' },
@@ -534,8 +681,8 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   habitIcon: { fontSize: 13 },
   habitName: { fontSize: 11, color: c.text, fontWeight: '600', flex: 1 },
   dayCell: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  dayLetter: { fontSize: 9, color: c.textFaint, fontWeight: '700' },
-  dayNum: { fontSize: 9, color: c.textFaint },
+  dayLetter: { fontSize: 11, color: c.textFaint, fontWeight: '700' },
+  dayNum: { fontSize: 11, color: c.textFaint },
   dayLetterToday: { color: c.primary },
   checkCell: {
     flex: 1, aspectRatio: 1, maxHeight: 38, marginHorizontal: 2, marginVertical: 2,
@@ -558,7 +705,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   statSub: { fontSize: 11, color: c.textFaint, marginTop: 1 },
   streakBox: { alignItems: 'flex-end' },
   streakNum: { fontSize: 14, fontWeight: '800', color: c.text },
-  streakBest: { fontSize: 10, color: c.textFaint },
+  streakBest: { fontSize: 11, color: c.textFaint },
   statTrack: { height: 6, backgroundColor: c.track, borderRadius: 99, overflow: 'hidden', marginTop: 10 },
   statFill: { height: '100%', borderRadius: 99 },
 });

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Modal,
   View,
   Text,
@@ -19,6 +20,11 @@ import TransactionLinkField from '@/components/TransactionLinkField';
 import type { PickerTx } from '@/components/TransactionPickerSheet';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import IconButton from '@/components/IconButton';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hSuccess, hError } from '@/lib/haptics';
+import { dayKey } from '@income/core/txView';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -73,8 +79,17 @@ const SAVING_TYPES: { value: SavingType; label: string; icon: string }[] = [
   { value: 'OTHER',             label: 'Other',           icon: '📦' },
 ];
 
+// Today as a local calendar day (toISOString() is UTC: yesterday before 5:30 am IST).
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  return dayKey(new Date());
+}
+
+// Forms tell the sheet whether they hold unsaved input (for the discard prompt).
+// Cleared when the form unmounts (sheet closed).
+// onDirtyChange must be stable (the sheet passes a state setter).
+function useReportDirty(dirty: boolean, onDirtyChange: (d: boolean) => void) {
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 }
 
 function formatINR(n: number) {
@@ -85,7 +100,7 @@ function formatINR(n: number) {
 
 // ─── Add Platform Form ──────────────────────────────────────────────────────────
 
-function AddPlatformForm({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+function AddPlatformForm({ onClose, onSuccess, onDirtyChange }: { onClose: () => void; onSuccess: () => void; onDirtyChange: (d: boolean) => void }) {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { getToken } = useAuth();
@@ -95,15 +110,22 @@ function AddPlatformForm({ onClose, onSuccess }: { onClose: () => void; onSucces
   const [note, setNote] = useState('');
   const [linkedTx, setLinkedTx] = useState<PickerTx | null>(null);
   const [loading, setLoading] = useState(false);
+  const [tried, setTried] = useState(false); // Save tapped → inline hints
+  const amountRef = useRef<TextInput>(null);
+  const noteRef = useRef<TextInput>(null);
+
+  // Opens blank, so "dirty" = anything typed or linked.
+  useReportDirty(!loading && (!!name || !!totalAdded || !!note || !!linkedTx), onDirtyChange);
+
+  const amount = parseFloat(totalAdded);
+  const nameError = name.trim() ? '' : 'Enter the platform name';
+  const amountError = !totalAdded.trim() ? 'Enter the amount'
+    : isNaN(amount) || amount <= 0 ? 'Enter an amount above ₹0' : '';
 
   async function handleSubmit() {
-    if (!name.trim() || !totalAdded) {
-      setAlertInfo({ title: 'Missing fields', message: 'Platform name and amount are required.' });
-      return;
-    }
-    const amount = parseFloat(totalAdded);
-    if (isNaN(amount) || amount <= 0) {
-      setAlertInfo({ title: 'Invalid amount', message: 'Enter a valid positive amount.' });
+    if (nameError || amountError) {
+      setTried(true);
+      hError();
       return;
     }
     setLoading(true);
@@ -118,6 +140,7 @@ function AddPlatformForm({ onClose, onSuccess }: { onClose: () => void; onSucces
           transactionId: linkedTx?.id, // the bank→wallet transfer → INVESTMENT
         }),
       });
+      hSuccess();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -145,26 +168,37 @@ function AddPlatformForm({ onClose, onSuccess }: { onClose: () => void; onSucces
           onChangeText={setName}
           placeholder="e.g. Groww, Zerodha, Post Office"
           placeholderTextColor={c.textFaint}
-          style={styles.input}
+          style={[styles.input, tried && !!nameError && styles.inputError]}
           maxLength={100}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => amountRef.current?.focus()}
         />
+        {tried && !!nameError && <Text style={styles.errorHint}>{nameError}</Text>}
       </View>
 
       <View style={styles.field}>
         <Text style={styles.label}>Total Transferred In (₹)</Text>
         <TextInput
+          ref={amountRef}
           value={totalAdded}
           onChangeText={setTotalAdded}
           placeholder="e.g. 5000"
           placeholderTextColor={c.textFaint}
           keyboardType="decimal-pad"
-          style={styles.input}
+          style={[styles.input, tried && !!amountError && styles.inputError]}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => noteRef.current?.focus()}
         />
+        {tried && !!amountError && <Text style={styles.errorHint}>{amountError}</Text>}
       </View>
 
       <View style={styles.field}>
         <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
         <TextInput
+          ref={noteRef}
+          returnKeyType="done"
           value={note}
           onChangeText={setNote}
           placeholder="e.g. Primary brokerage"
@@ -186,7 +220,7 @@ function AddPlatformForm({ onClose, onSuccess }: { onClose: () => void; onSucces
       />
 
       <TouchableOpacity
-        style={[styles.submitBtn, loading && { opacity: 0.6 }]}
+        style={[styles.submitBtn, (loading || !!nameError || !!amountError) && { opacity: 0.5 }]}
         onPress={handleSubmit}
         disabled={loading}
       >
@@ -209,7 +243,7 @@ function AddPlatformForm({ onClose, onSuccess }: { onClose: () => void; onSucces
 
 // ─── Add Saving Form ────────────────────────────────────────────────────────────
 
-function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: InvestmentPlatform[]; editing?: EditingSaving | null; onClose: () => void; onSuccess: () => void }) {
+function AddSavingForm({ platforms, editing, onClose, onSuccess, onDirtyChange }: { platforms: InvestmentPlatform[]; editing?: EditingSaving | null; onClose: () => void; onSuccess: () => void; onDirtyChange: (d: boolean) => void }) {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { getToken } = useAuth();
@@ -223,8 +257,8 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
   const [charges, setCharges] = useState(editing ? String(editing.charges) : '0');
   const [currentValue, setCurrentValue] = useState(editing ? String(editing.currentValue) : '');
   const [sipAmount, setSipAmount] = useState(editing?.sipAmount ? String(editing.sipAmount) : '');
-  const [startDate, setStartDate] = useState(editing ? editing.startDate.slice(0, 10) : todayISO());
-  const [maturityDate, setMaturityDate] = useState(editing?.maturityDate ? editing.maturityDate.slice(0, 10) : '');
+  const [startDate, setStartDate] = useState(editing ? dayKey(new Date(editing.startDate)) : todayISO());
+  const [maturityDate, setMaturityDate] = useState(editing?.maturityDate ? dayKey(new Date(editing.maturityDate)) : '');
   const [platformId, setPlatformId] = useState(editing?.platformId ?? '');
   const [note, setNote] = useState(editing?.note ?? '');
   const [linkedTx, setLinkedTx] = useState<PickerTx | null>(null);
@@ -234,17 +268,35 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
   // from the bank). Wallet-funded buys draw down the platform balance instead.
   const showLinkField = !isEdit && !platformId;
 
+  const [tried, setTried] = useState(false); // Save tapped → inline hints
+  const investedRef = useRef<TextInput>(null);
+  const chargesRef = useRef<TextInput>(null);
+  const currentRef = useRef<TextInput>(null);
+  const sipRef = useRef<TextInput>(null);
+  const noteRef = useRef<TextInput>(null);
+
+  // The values the form opened with; "dirty" = anything differs.
+  const initial = useRef({ savingType, name, investedAmount, charges, currentValue, sipAmount, startDate, maturityDate, platformId, note }).current;
+  useReportDirty(!loading && (
+    savingType !== initial.savingType || name !== initial.name || investedAmount !== initial.investedAmount ||
+    charges !== initial.charges || currentValue !== initial.currentValue || sipAmount !== initial.sipAmount ||
+    startDate !== initial.startDate || maturityDate !== initial.maturityDate || platformId !== initial.platformId ||
+    note !== initial.note || !!linkedTx
+  ), onDirtyChange);
+
+  const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const investedNum = parseFloat(investedAmount);
+  const nameError = name.trim() ? '' : 'Give it a name';
+  const investedError = !investedAmount.trim() ? 'Enter the amount'
+    : isNaN(investedNum) || investedNum < 0 ? 'Enter a valid amount' : '';
+  const startError = isDay(startDate) ? '' : 'Pick the start date';
+  const maturityError = !maturityDate || isDay(maturityDate) ? '' : 'Pick the maturity date again';
+  const formError = nameError || investedError || startError || maturityError;
+
   async function handleSubmit() {
-    if (!name.trim() || !investedAmount || !startDate) {
-      setAlertInfo({ title: 'Missing fields', message: 'Name, invested amount, and start date are required.' });
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
-      setAlertInfo({ title: 'Invalid date', message: 'Enter start date as YYYY-MM-DD.' });
-      return;
-    }
-    if (maturityDate && !/^\d{4}-\d{2}-\d{2}$/.test(maturityDate)) {
-      setAlertInfo({ title: 'Invalid date', message: 'Enter maturity date as YYYY-MM-DD.' });
+    if (formError) {
+      setTried(true);
+      hError();
       return;
     }
 
@@ -289,6 +341,7 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
           }),
         });
       }
+      hSuccess();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -335,43 +388,60 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
           onChangeText={setName}
           placeholder="e.g. Nifty 50 SIP, PPF, SGB 2025"
           placeholderTextColor={c.textFaint}
-          style={styles.input}
+          style={[styles.input, tried && !!nameError && styles.inputError]}
           maxLength={200}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => investedRef.current?.focus()}
         />
+        {tried && !!nameError && <Text style={styles.errorHint}>{nameError}</Text>}
       </View>
 
       <View style={styles.row3}>
         <View style={{ flex: 1 }}>
           <Text style={styles.label}>Invested (₹)</Text>
           <TextInput
+            ref={investedRef}
             value={investedAmount}
             onChangeText={v => { setInvestedAmount(v); if (!currentValue) setCurrentValue(v); }}
             placeholder="0"
             placeholderTextColor={c.textFaint}
             keyboardType="decimal-pad"
-            style={styles.input}
+            style={[styles.input, tried && !!investedError && styles.inputError]}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => chargesRef.current?.focus()}
           />
+          {tried && !!investedError && <Text style={styles.errorHint}>{investedError}</Text>}
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.label}>Charges (₹)</Text>
           <TextInput
+            ref={chargesRef}
             value={charges}
             onChangeText={setCharges}
             placeholder="0"
             placeholderTextColor={c.textFaint}
             keyboardType="decimal-pad"
             style={styles.input}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => currentRef.current?.focus()}
           />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.label}>Curr. Value (₹)</Text>
           <TextInput
+            ref={currentRef}
             value={currentValue}
             onChangeText={setCurrentValue}
             placeholder="optional"
             placeholderTextColor={c.textFaint}
             keyboardType="decimal-pad"
             style={styles.input}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => sipRef.current?.focus()}
           />
         </View>
       </View>
@@ -384,12 +454,16 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
           <Text style={{ color: c.textFaint }}>(optional)</Text>
         </Text>
         <TextInput
+          ref={sipRef}
           value={sipAmount}
           onChangeText={setSipAmount}
           placeholder="e.g. 1000 — shows a + button to add each month"
           placeholderTextColor={c.textFaint}
           keyboardType="decimal-pad"
           style={styles.input}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => noteRef.current?.focus()}
         />
       </View>
 
@@ -398,16 +472,18 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
         value={startDate}
         onChange={setStartDate}
         placeholder="Tap to pick the start date"
-        style={{ marginBottom: 14 }}
+        style={{ marginBottom: tried && startError ? 4 : 14 }}
       />
+      {tried && !!startError && <Text style={[styles.errorHint, { marginTop: 0, marginBottom: 14 }]}>{startError}</Text>}
       <DatePickerField
         label="Maturity Date (optional)"
         value={maturityDate}
         onChange={setMaturityDate}
         placeholder="Tap to pick (optional)"
         optional
-        style={{ marginBottom: 14 }}
+        style={{ marginBottom: tried && maturityError ? 4 : 14 }}
       />
+      {tried && !!maturityError && <Text style={[styles.errorHint, { marginTop: 0, marginBottom: 14 }]}>{maturityError}</Text>}
 
       {/* Platform picker */}
       {platforms.length > 0 && (
@@ -440,6 +516,8 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
       <View style={styles.field}>
         <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
         <TextInput
+          ref={noteRef}
+          returnKeyType="done"
           value={note}
           onChangeText={setNote}
           placeholder="e.g. Monthly ₹500 SIP"
@@ -470,7 +548,7 @@ function AddSavingForm({ platforms, editing, onClose, onSuccess }: { platforms: 
       ) : null}
 
       <TouchableOpacity
-        style={[styles.submitBtn, loading && { opacity: 0.6 }]}
+        style={[styles.submitBtn, (loading || !!formError) && { opacity: 0.5 }]}
         onPress={handleSubmit}
         disabled={loading}
       >
@@ -498,42 +576,50 @@ export default function AddSavingSheet({ visible, mode, platforms, onClose, onSu
   const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
+  // The open form reports whether it holds unsaved input.
+  const [dirty, setDirty] = useState(false);
+  const guard = useDiscardGuard(dirty, onClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
   return (
+    <>
     <Modal
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}
+      onRequestClose={guard.requestClose}
     >
       <View style={styles.modalRoot}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={guard.requestClose} />
 
-        <View
+        <Animated.View
           style={[
             styles.sheet,
             {
               paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24),
               marginBottom: keyboardHeight,
             },
+            drag.sheetStyle,
           ]}
         >
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <Text style={styles.title}>
-              {mode === 'platform' ? '+ Add Platform' : editing ? 'Edit Investment' : '+ Add Investment'}
-            </Text>
-            <TouchableOpacity onPress={onClose}>
-              <Text style={styles.closeBtn}>✕</Text>
-            </TouchableOpacity>
+          <View {...drag.handlers}>
+            <View style={styles.handle} />
+            <View style={styles.header}>
+              <Text style={styles.title}>
+                {mode === 'platform' ? '+ Add Platform' : editing ? 'Edit Investment' : '+ Add Investment'}
+              </Text>
+              <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textFaint} style={{ marginRight: -10 }} />
+            </View>
           </View>
 
           {mode === 'platform'
-            ? <AddPlatformForm onClose={onClose} onSuccess={onSuccess} />
-            : <AddSavingForm platforms={platforms} editing={editing} onClose={onClose} onSuccess={onSuccess} />
+            ? <AddPlatformForm onClose={onClose} onSuccess={onSuccess} onDirtyChange={setDirty} />
+            : <AddSavingForm platforms={platforms} editing={editing} onClose={onClose} onSuccess={onSuccess} onDirtyChange={setDirty} />
           }
-        </View>
+        </Animated.View>
       </View>
     </Modal>
+    {guard.discardAlert}
+    </>
   );
 }
 
@@ -560,7 +646,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     alignItems: 'center', marginBottom: 16,
   },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   hint: { fontSize: 13, color: c.textMuted, marginBottom: 16, lineHeight: 18 },
 
@@ -571,6 +656,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 12,
     fontSize: 14, color: c.text, backgroundColor: c.inputBg,
   },
+
+  inputError: { borderColor: c.danger },
+  errorHint: { fontSize: 12, color: c.danger, marginTop: 5, marginLeft: 2 },
 
   row3: { flexDirection: 'row', gap: 8, marginBottom: 14 },
 

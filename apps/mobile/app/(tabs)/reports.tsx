@@ -1,12 +1,17 @@
 import { useState } from 'react';
 import {
-  View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Share,
+  View, Text, ScrollView, TouchableOpacity, Share, RefreshControl,
 } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/clerk-expo';
 import { apiFetch } from '@/lib/api';
 import { useTheme } from '@/context/ThemeContext';
-import type { Theme } from '@/lib/theme';
+import { dayKey } from '@income/core/txView';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
+import { openTransactions, monthPeriod } from '@/lib/txLink';
+import { hSelect } from '@/lib/haptics';
 
 interface MonthlyReport {
   month: number;
@@ -20,7 +25,7 @@ interface MonthlyReport {
     netSavings: number;
     transactionCount: number;
   };
-  topCategories: { category: { name: string; icon: string }; total: number; count: number }[];
+  topCategories: { category: { id?: string; name: string; icon: string }; total: number; count: number }[];
   topMerchants: { merchant: string; total: number; count: number }[];
   categoryDeltas: {
     category: { name: string; icon: string };
@@ -111,7 +116,7 @@ export default function ReportsScreen() {
     });
   }
 
-  const { data: r, isLoading } = useQuery({
+  const monthlyQuery = useQuery({
     queryKey: ['report-monthly', month, year],
     queryFn: async () => {
       const token = await getToken();
@@ -119,13 +124,33 @@ export default function ReportsScreen() {
     },
   });
 
-  const { data: a } = useQuery({
+  const annualQuery = useQuery({
     queryKey: ['report-annual', year],
     queryFn: async () => {
       const token = await getToken();
       return apiFetch<AnnualReport>(`/reports/annual?year=${year}`, token!);
     },
   });
+
+  const r = monthlyQuery.data;
+  const a = annualQuery.data;
+  const isLoading = monthlyQuery.isLoading;
+  const refreshing = (monthlyQuery.isRefetching || annualQuery.isRefetching) && !isLoading;
+  function refresh() {
+    monthlyQuery.refetch();
+    annualQuery.refetch();
+  }
+
+  // A top category → its transactions for exactly this report's month (or
+  // pay cycle, when a custom start day is set).
+  function openCategory(categoryId?: string) {
+    if (!categoryId) return;
+    hSelect();
+    const range = r?.period && r.period.startDay > 1
+      ? { period: 'custom' as const, from: dayKey(new Date(r.period.start)), to: dayKey(new Date(r.period.end)) }
+      : monthPeriod(year, month);
+    openTransactions({ categoryId, type: 'DEBIT', ...range });
+  }
 
   const maxCategory = r?.topCategories[0]?.total ?? 1;
   const maxBar = Math.max(...(a?.months.map(m => Math.max(m.income, m.expenses)) ?? [1]), 1);
@@ -134,16 +159,18 @@ export default function ReportsScreen() {
     <ScrollView
       style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={c.textMuted} />}
     >
       {/* Month navigator */}
       <View style={{
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-        backgroundColor: c.card, borderRadius: 16, paddingHorizontal: 20, paddingVertical: 14,
+        backgroundColor: c.card, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 6,
         borderWidth: 1, borderColor: c.cardBorder, marginBottom: 16,
       }}>
-        <TouchableOpacity onPress={prevMonth} style={{ padding: 4 }}>
-          <Text style={{ fontSize: 22, color: c.primary, fontWeight: '600' }}>‹</Text>
-        </TouchableOpacity>
+        <IconButton
+          icon="‹" label="Previous month" size={24} color={c.primary}
+          textStyle={{ fontWeight: '600' }} onPress={() => { hSelect(); prevMonth(); }}
+        />
         <View style={{ alignItems: 'center' }}>
           <Text style={{ fontSize: 16, fontWeight: '700', color: c.text }}>
             {FULL_MONTHS[month - 1]} {year}
@@ -156,13 +183,17 @@ export default function ReportsScreen() {
             </Text>
           )}
         </View>
-        <TouchableOpacity onPress={nextMonth} style={{ padding: 4 }}>
-          <Text style={{
-            fontSize: 22, fontWeight: '600',
-            color: (() => { const l = latestCycle(r?.period?.startDay ?? 1); return month === l.m && year === l.y; })()
-              ? c.textFaint : c.primary,
-          }}>›</Text>
-        </TouchableOpacity>
+        {(() => {
+          const l = latestCycle(r?.period?.startDay ?? 1);
+          const atLatest = month === l.m && year === l.y;
+          return (
+            <IconButton
+              icon="›" label="Next month" size={24} color={atLatest ? c.textFaint : c.primary}
+              textStyle={{ fontWeight: '600' }} disabled={atLatest}
+              onPress={() => { hSelect(); nextMonth(); }}
+            />
+          );
+        })()}
       </View>
 
       {/* Download / share */}
@@ -178,12 +209,16 @@ export default function ReportsScreen() {
       >
         <Text style={{ fontSize: 16 }}>↗</Text>
         <Text style={{ fontSize: 14, fontWeight: '700', color: r ? c.onColor : c.textFaint }}>
-          {r ? 'Share Report' : 'No data to share'}
+          {r ? 'Share Report' : isLoading ? 'Loading report…' : 'Nothing to share yet'}
         </Text>
       </TouchableOpacity>
 
       {isLoading ? (
-        <ActivityIndicator color={c.primary} size="large" style={{ marginTop: 48 }} />
+        <View style={{ marginHorizontal: -16, marginTop: -16 }}><SkeletonList count={3} /></View>
+      ) : monthlyQuery.isError && !r ? (
+        <View style={{ backgroundColor: c.card, borderRadius: 16, borderWidth: 1, borderColor: c.cardBorder, marginBottom: 16 }}>
+          <ErrorState what={`the ${FULL_MONTHS[month - 1]} report`} onRetry={() => monthlyQuery.refetch()} />
+        </View>
       ) : r ? (
         <>
           {/* Summary cards */}
@@ -229,14 +264,22 @@ export default function ReportsScreen() {
             {r.topCategories.length === 0 ? (
               <Text style={{ color: c.textFaint, fontSize: 13 }}>No expense data this month.</Text>
             ) : r.topCategories.map((item, i) => (
-              <View key={i} style={{ marginBottom: i < r.topCategories.length - 1 ? 14 : 0 }}>
+              <TouchableOpacity
+                key={i}
+                style={{ marginBottom: i < r.topCategories.length - 1 ? 8 : 0, paddingVertical: 3 }}
+                activeOpacity={0.6}
+                disabled={!item.category.id}
+                onPress={() => openCategory(item.category.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.category.name}, ${formatINR(item.total)}, ${item.count} transactions. See them`}
+              >
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 }}>
-                  <Text style={{ color: c.text, fontSize: 13 }}>
+                  <Text style={{ color: c.text, fontSize: 13, flex: 1 }}>
                     {item.category.icon} {item.category.name}
                     <Text style={{ color: c.textFaint, fontSize: 11 }}> ({item.count}×)</Text>
                   </Text>
                   <Text style={{ fontWeight: '700', color: c.text, fontSize: 13 }}>
-                    {formatINR(item.total)}
+                    {formatINR(item.total)}{item.category.id ? <Text style={{ color: c.textFaint }}>  ›</Text> : null}
                   </Text>
                 </View>
                 <View style={{ height: 7, backgroundColor: c.track, borderRadius: 4, overflow: 'hidden' }}>
@@ -247,7 +290,7 @@ export default function ReportsScreen() {
                     borderRadius: 4,
                   }} />
                 </View>
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
 
@@ -306,7 +349,7 @@ export default function ReportsScreen() {
                     width: 24, height: 24, borderRadius: 12,
                     backgroundColor: c.track, alignItems: 'center', justifyContent: 'center',
                   }}>
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: c.textMuted }}>{i + 1}</Text>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: c.textMuted }}>{i + 1}</Text>
                   </View>
                   <View>
                     <Text style={{ fontWeight: '600', color: c.text, fontSize: 13 }}>
@@ -327,6 +370,11 @@ export default function ReportsScreen() {
       ) : null}
 
       {/* Annual overview */}
+      {annualQuery.isError && !a && !isLoading && (
+        <View style={{ backgroundColor: c.card, borderRadius: 16, borderWidth: 1, borderColor: c.cardBorder, marginBottom: 8 }}>
+          <ErrorState compact what={`the ${year} overview`} onRetry={() => annualQuery.refetch()} />
+        </View>
+      )}
       {a && (
         <View style={{
           backgroundColor: c.card, borderRadius: 16, padding: 16,
@@ -356,7 +404,7 @@ export default function ReportsScreen() {
           <View style={{ flexDirection: 'row', gap: 3, marginBottom: 12 }}>
             {a.months.map((m) => (
               <Text key={m.month} style={{
-                flex: 1, textAlign: 'center', fontSize: 9,
+                flex: 1, textAlign: 'center', fontSize: 11,
                 color: m.month === month ? c.text : c.textFaint,
                 fontWeight: m.month === month ? '700' : '400',
               }}>
@@ -403,8 +451,8 @@ export default function ReportsScreen() {
             </View>
             <View style={{ flexDirection: 'row', gap: 3, marginTop: 4 }}>
               {a.months.map(m => (
-                <Text key={m.month} style={{
-                  flex: 1, textAlign: 'center', fontSize: 8,
+                <Text key={m.month} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{
+                  flex: 1, textAlign: 'center', fontSize: 11,
                   color: m.month === month ? c.text : c.textFaint,
                 }}>
                   {m.savingsRate === null ? '·' : `${m.savingsRate}`}
@@ -449,7 +497,7 @@ function SummaryCard({ label, value, bg }: { label: string; value: string; bg: s
   const { theme: c } = useTheme();
   return (
     <View style={{ flex: 1, backgroundColor: bg, borderRadius: 16, padding: 16 }}>
-      <Text style={{ color: 'rgba(255,255,255,0.75)', fontSize: 11, marginBottom: 4 }}>{label}</Text>
+      <Text style={{ color: c.onColor, opacity: 0.8, fontSize: 12, marginBottom: 4 }}>{label}</Text>
       <Text
         style={{ color: c.onColor, fontWeight: '800', fontSize: 16 }}
         numberOfLines={1}

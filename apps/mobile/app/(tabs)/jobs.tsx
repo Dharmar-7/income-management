@@ -15,7 +15,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import { SkeletonList } from '@/components/Skeleton';
 import CountryPicker from '@/components/CountryPicker';
-import { summarizeWhere } from '@/lib/countries';
+import { DEFAULT_WHERE, emptyCountries, migrateSavedWhere, summarizeWhere } from '@/lib/countries';
 import { hSelect, hLight } from '@/lib/haptics';
 import type { Theme } from '@/lib/theme';
 import { useJobSearches, signatureOf, syncSearchesToServer, type SavedSearch } from '@/lib/jobSearches';
@@ -39,7 +39,7 @@ interface Job {
   url: string;
   postedAt: string | null;
 }
-interface JobsResponse { jobs: Job[]; count: number; sources: string[] }
+interface JobsResponse { jobs: Job[]; count: number; sources: string[]; countries?: Record<string, number> }
 
 // Location is now a free string: 'remote', 'all', or a comma-joined list of
 // country codes (e.g. 'jp,kr'), chosen in the CountryPicker. summarizeWhere()
@@ -172,7 +172,7 @@ export default function JobsScreen() {
   const [role, setRole] = useState('');
   const [showRoleSug, setShowRoleSug] = useState(false);
   const [company, setCompany] = useState('');
-  const [where, setWhere] = useState<string>('remote');
+  const [where, setWhere] = useState<string>(DEFAULT_WHERE);
   const [level, setLevel] = useState<LevelKey>('any');
   const [type, setType] = useState<TypeKey>('any');
   const [salary, setSalary] = useState('');
@@ -183,21 +183,23 @@ export default function JobsScreen() {
   const [submitted, setSubmitted] = useState<SearchParams | null>(null);
 
   const activeFilterCount =
-    (where !== 'remote' ? 1 : 0) + (level !== 'any' ? 1 : 0) + (type !== 'any' ? 1 : 0) +
+    (where !== DEFAULT_WHERE ? 1 : 0) + (level !== 'any' ? 1 : 0) + (type !== 'any' ? 1 : 0) +
     (postedWithin !== 'any' ? 1 : 0) + (salary.trim() ? 1 : 0);
 
   const roleSuggestions = useMemo(() => suggestRoles(role), [role]);
 
   // Remember the last-used filters so the screen reopens where you left off,
-  // instead of resetting to Remote / Any every visit. Role & company text are
+  // instead of resetting to All / Any every visit. Role & company text are
   // intentionally NOT persisted — those are per-hunt, the filters are the habit.
   const filtersLoaded = useRef(false);
   useEffect(() => {
     AsyncStorage.getItem('velora-jobs-filters')
       .then(raw => {
         if (raw) {
-          const f = JSON.parse(raw) as Partial<{ where: string; level: LevelKey; type: TypeKey; salary: string; postedWithin: PostedKey; sort: SortKey }>;
-          if (f.where) setWhere(f.where);
+          const f = JSON.parse(raw) as Partial<{ v: number; where: string; level: LevelKey; type: TypeKey; salary: string; postedWithin: PostedKey; sort: SortKey }>;
+          // Old saves hold the former default 'remote' → move them to All once.
+          const w = migrateSavedWhere(f.where, f.v);
+          if (w) setWhere(w);
           if (f.level) setLevel(f.level);
           if (f.type) setType(f.type);
           if (typeof f.salary === 'string') setSalary(f.salary);
@@ -211,7 +213,7 @@ export default function JobsScreen() {
 
   useEffect(() => {
     if (!filtersLoaded.current) return; // don't overwrite storage with defaults before the load lands
-    AsyncStorage.setItem('velora-jobs-filters', JSON.stringify({ where, level, type, salary, postedWithin, sort })).catch(() => {});
+    AsyncStorage.setItem('velora-jobs-filters', JSON.stringify({ v: 2, where, level, type, salary, postedWithin, sort })).catch(() => {});
   }, [where, level, type, salary, postedWithin, sort]);
 
   // "New since last visit" is computed against a snapshot taken WHEN a search is
@@ -324,6 +326,8 @@ export default function JobsScreen() {
   }, [rawJobs, statusMap, showHidden, postedWithin, sort, relScore]);
 
   const newCount = tracked ? visibleJobs.filter(isNew).length : 0;
+  // Picked countries the first page found nothing for (e.g. Japan).
+  const noJobsIn = submitted ? emptyCountries(query.data?.pages[0]?.countries, submitted.where) : [];
   const watchTerm = (submitted?.company || submitted?.what || '').trim();
 
   // Persist the current results as "seen" once per run, so the next visit only
@@ -374,7 +378,7 @@ export default function JobsScreen() {
   }
 
   function resetFilters() {
-    setWhere('remote');
+    setWhere(DEFAULT_WHERE);
     setLevel('any');
     setType('any');
     setSalary('');
@@ -661,6 +665,11 @@ export default function JobsScreen() {
                   <Text style={[styles.saveBtnText, isSaved && styles.saveBtnTextActive]}>{isSaved ? '🔔 Alerting' : '🔔 Alert me'}</Text>
                 </TouchableOpacity>
               </View>
+              {noJobsIn.length > 0 ? (
+                <Text style={styles.emptyCountries}>
+                  No jobs came back for {noJobsIn.join(', ')} right now. Try a broader role, or check again later.
+                </Text>
+              ) : null}
               <View style={styles.controlsRow}>
                 <View style={styles.sortToggle}>
                   {SORTS.map(s => (
@@ -890,6 +899,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   resultsHeaderWrap: { marginBottom: 6, gap: 8 },
   resultsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   resultCount: { fontSize: 11, color: c.textFaint, flex: 1 },
+  emptyCountries: { fontSize: 11, color: c.warning, marginTop: 4, marginBottom: 2 },
   saveBtn: { borderWidth: 1, borderColor: c.inputBorder, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 5 },
   saveBtnActive: { backgroundColor: c.primary, borderColor: c.primary },
   saveBtnText: { fontSize: 12, fontWeight: '700', color: c.textMuted },

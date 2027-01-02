@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Modal,
   View,
   Text,
@@ -17,6 +18,11 @@ import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import IconButton from '@/components/IconButton';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hSuccess, hError } from '@/lib/haptics';
+import { dayKey } from '@income/core/txView';
 
 // The fields the form needs to pre-fill when editing a goal.
 export interface EditingGoal {
@@ -49,21 +55,36 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
   const [icon, setIcon] = useState(editing?.icon ?? '🎯');
   const [targetAmount, setTargetAmount] = useState(editing ? String(editing.targetAmount) : '');
   const [savedAmount, setSavedAmount] = useState(editing ? String(editing.savedAmount) : '');
-  const [targetDate, setTargetDate] = useState(editing?.targetDate ? editing.targetDate.slice(0, 10) : '');
+  const [targetDate, setTargetDate] = useState(editing?.targetDate ? dayKey(new Date(editing.targetDate)) : '');
   const [note, setNote] = useState(editing?.note ?? '');
   const [loading, setLoading] = useState(false);
   const [alertInfo, setAlertInfo] = useState<{ title: string; message: string } | null>(null);
 
   const ICON_CHOICES = ['🎯', '🏖️', '🚗', '🏠', '💍', '🎓', '🚑', '📱', '✈️', '🎁'];
 
+  const [tried, setTried] = useState(false); // Save tapped → inline hints
+  const targetRef = useRef<TextInput>(null);
+  const savedRef = useRef<TextInput>(null);
+  const noteRef = useRef<TextInput>(null);
+
+  // The values the form opened with; "dirty" = anything differs.
+  const initial = useRef({ name, icon, targetAmount, savedAmount, targetDate, note }).current;
+  const dirty = !loading && (
+    name !== initial.name || icon !== initial.icon || targetAmount !== initial.targetAmount ||
+    savedAmount !== initial.savedAmount || targetDate !== initial.targetDate || note !== initial.note
+  );
+  const guard = useDiscardGuard(dirty, onClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
+
+  const target = parseFloat(targetAmount);
+  const nameError = name.trim() ? '' : 'Give the goal a name';
+  const targetError = !targetAmount.trim() ? 'Enter a target'
+    : isNaN(target) || target <= 0 ? 'Enter an amount above ₹0' : '';
+
   async function handleSubmit() {
-    if (!name.trim() || !targetAmount) {
-      setAlertInfo({ title: 'Missing fields', message: 'Goal name and target amount are required.' });
-      return;
-    }
-    const target = parseFloat(targetAmount);
-    if (isNaN(target) || target <= 0) {
-      setAlertInfo({ title: 'Invalid target', message: 'Enter a valid target amount.' });
+    if (nameError || targetError) {
+      setTried(true);
+      hError();
       return;
     }
 
@@ -83,6 +104,7 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
       } else {
         await apiFetch('/goals', token!, { method: 'POST', body: JSON.stringify(body) });
       }
+      hSuccess();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -97,25 +119,26 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
 
   return (
     <>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal visible={visible} animationType="slide" transparent onRequestClose={guard.requestClose}>
         <View style={styles.modalRoot}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
+          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={guard.requestClose} />
 
-          <View
+          <Animated.View
             style={[
               styles.sheet,
               {
                 paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24),
                 marginBottom: keyboardHeight,
               },
+              drag.sheetStyle,
             ]}
           >
-            <View style={styles.handle} />
-            <View style={styles.header}>
-              <Text style={styles.title}>{isEdit ? 'Edit Goal' : '+ New Goal'}</Text>
-              <TouchableOpacity onPress={onClose}>
-                <Text style={styles.closeBtn}>✕</Text>
-              </TouchableOpacity>
+            <View {...drag.handlers}>
+              <View style={styles.handle} />
+              <View style={styles.header}>
+                <Text style={styles.title}>{isEdit ? 'Edit Goal' : '+ New Goal'}</Text>
+                <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textFaint} style={{ marginRight: -10 }} />
+              </View>
             </View>
 
             <ScrollView
@@ -149,9 +172,13 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
                   onChangeText={setName}
                   placeholder="e.g. Emergency fund, Goa trip"
                   placeholderTextColor={c.textFaint}
-                  style={styles.input}
+                  style={[styles.input, tried && !!nameError && styles.inputError]}
                   maxLength={200}
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => targetRef.current?.focus()}
                 />
+                {tried && !!nameError && <Text style={styles.errorHint}>{nameError}</Text>}
               </View>
 
               {/* Target + Saved */}
@@ -159,23 +186,32 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label}>Target (₹)</Text>
                   <TextInput
+                    ref={targetRef}
                     value={targetAmount}
                     onChangeText={setTargetAmount}
                     placeholder="50000"
                     placeholderTextColor={c.textFaint}
                     keyboardType="decimal-pad"
-                    style={styles.input}
+                    style={[styles.input, tried && !!targetError && styles.inputError]}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => savedRef.current?.focus()}
                   />
+                  {tried && !!targetError && <Text style={styles.errorHint}>{targetError}</Text>}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label}>Saved so far (₹)</Text>
                   <TextInput
+                    ref={savedRef}
                     value={savedAmount}
                     onChangeText={setSavedAmount}
                     placeholder="0"
                     placeholderTextColor={c.textFaint}
                     keyboardType="decimal-pad"
                     style={styles.input}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => noteRef.current?.focus()}
                   />
                 </View>
               </View>
@@ -194,17 +230,19 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
               <View style={styles.field}>
                 <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
                 <TextInput
+                  ref={noteRef}
                   value={note}
                   onChangeText={setNote}
                   placeholder="e.g. 6 months of expenses"
                   placeholderTextColor={c.textFaint}
                   style={styles.input}
                   maxLength={300}
+                  returnKeyType="done"
                 />
               </View>
 
               <TouchableOpacity
-                style={[styles.submitBtn, loading && { opacity: 0.6 }]}
+                style={[styles.submitBtn, (loading || !!nameError || !!targetError) && { opacity: 0.5 }]}
                 onPress={handleSubmit}
                 disabled={loading}
               >
@@ -214,9 +252,10 @@ export default function AddGoalSheet({ visible, onClose, onSuccess, editing }: P
                 }
               </TouchableOpacity>
             </ScrollView>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
+      {guard.discardAlert}
 
       <AppAlert
         visible={alertInfo !== null}
@@ -248,7 +287,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     alignItems: 'center', marginBottom: 16,
   },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   field: { marginBottom: 14 },
   row: { flexDirection: 'row', gap: 10, marginBottom: 14 },
@@ -258,6 +296,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 12,
     fontSize: 14, color: c.text, backgroundColor: c.inputBg,
   },
+
+  inputError: { borderColor: c.danger },
+  errorHint: { fontSize: 12, color: c.danger, marginTop: 5, marginLeft: 2 },
 
   iconChip: {
     width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center',

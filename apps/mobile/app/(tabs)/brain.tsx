@@ -85,7 +85,7 @@ export default function BrainScreen() {
           </>
         )}
 
-        <TouchableOpacity style={styles.coach} onPress={() => router.push('/(tabs)/coach')} activeOpacity={0.8}>
+        <TouchableOpacity style={styles.coach} onPress={() => router.push({ pathname: '/(tabs)/invest', params: { tab: 'coach' } })} activeOpacity={0.8}>
           <Text style={styles.coachIcon}>🧭</Text>
           <View style={{ flex: 1 }}>
             <Text style={styles.coachTitle}>Investment Coach</Text>

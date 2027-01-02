@@ -9,6 +9,9 @@ import { useJobFinder } from '@/lib/useJobFinder';
 import { useEmergencyMode } from '@/lib/useEmergencyMode';
 import { readHideAmounts, writeHideAmounts } from '@/widgets/snapshot';
 import { redrawWidgets } from '@/widgets/refresh';
+import AppAlert from '@/components/AppAlert';
+import { useToast } from '@/context/ToastContext';
+import { hSelect, hSuccess, hError } from '@/lib/haptics';
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; icon: string }[] = [
   { value: 'system', label: 'System', icon: '📱' },
@@ -18,6 +21,11 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; icon: string }[] = [
 
 const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
+function ordinal(n: number) {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  return `${n}${s}`;
+}
+
 export default function SettingsScreen() {
   const { signOut } = useClerk();
   const { user } = useUser();
@@ -25,14 +33,23 @@ export default function SettingsScreen() {
   const { theme: c, mode, setMode } = useTheme();
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const toast = useToast();
   const { enabled: jobsEnabled, setEnabled: setJobsEnabled } = useJobFinder();
   const { enabled: emergencyEnabled, setEnabled: setEmergencyEnabled } = useEmergencyMode();
   const [hideWidgetAmounts, setHideWidgetAmounts] = useState(false);
   useEffect(() => { readHideAmounts().then(setHideWidgetAmounts).catch(() => undefined); }, []);
   async function toggleHideWidgetAmounts(next: boolean) {
+    hSelect();
     setHideWidgetAmounts(next);
-    await writeHideAmounts(next);
-    await redrawWidgets(); // apply to widgets already on the home screen right away
+    try {
+      await writeHideAmounts(next);
+      await redrawWidgets(); // apply to widgets already on the home screen right away
+      toast.show(next ? 'Widgets now hide amounts' : 'Widgets show amounts again', { type: 'success' });
+    } catch {
+      setHideWidgetAmounts(!next);
+      toast.show('Couldn’t update the widgets — try again', { type: 'error' });
+    }
   }
 
   const meQuery = useQuery({
@@ -56,6 +73,11 @@ export default function SettingsScreen() {
       });
       queryClient.setQueryData(['me'], (old: object | undefined) => ({ ...(old ?? {}), monthStartDay: day }));
       queryClient.invalidateQueries({ queryKey: ['report-monthly'] });
+      hSuccess();
+      toast.show(day === 1 ? 'Reports follow the calendar month' : `Your month now starts on the ${ordinal(day)}`, { type: 'success' });
+    } catch {
+      hError();
+      toast.show('Couldn’t save your month start — check your connection and try again', { type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -108,8 +130,11 @@ export default function SettingsScreen() {
             return (
               <TouchableOpacity
                 key={opt.value}
-                onPress={() => setMode(opt.value)}
+                onPress={() => { hSelect(); setMode(opt.value); }}
                 activeOpacity={0.8}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${opt.label} theme`}
                 style={{
                   flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center',
                   backgroundColor: active ? c.primary : 'transparent',
@@ -150,6 +175,9 @@ export default function SettingsScreen() {
                   key={day}
                   onPress={() => setStartDay(day)}
                   activeOpacity={0.8}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active, disabled: saving }}
+                  accessibilityLabel={`Month starts on day ${day}`}
                   style={{
                     width: 40, height: 34, borderRadius: 10,
                     alignItems: 'center', justifyContent: 'center',
@@ -194,7 +222,12 @@ export default function SettingsScreen() {
           </View>
           <Switch
             value={jobsEnabled}
-            onValueChange={setJobsEnabled}
+            onValueChange={next => {
+              hSelect();
+              setJobsEnabled(next);
+              toast.show(next ? 'Job Finder on — find Jobs in the More menu' : 'Job Finder off', { type: 'success' });
+            }}
+            accessibilityLabel="Job Finder"
             trackColor={{ true: c.primary, false: c.inputBorder }}
             thumbColor={c.onColor}
           />
@@ -214,7 +247,12 @@ export default function SettingsScreen() {
           </View>
           <Switch
             value={emergencyEnabled}
-            onValueChange={setEmergencyEnabled}
+            onValueChange={next => {
+              hSelect();
+              setEmergencyEnabled(next);
+              toast.show(next ? 'Emergency Mode on — your runway now leads Home' : 'Emergency Mode off', { type: 'success' });
+            }}
+            accessibilityLabel="Emergency Mode"
             trackColor={{ true: c.primary, false: c.inputBorder }}
             thumbColor={c.onColor}
           />
@@ -244,6 +282,7 @@ export default function SettingsScreen() {
                 <Switch
                   value={hideWidgetAmounts}
                   onValueChange={toggleHideWidgetAmounts}
+                  accessibilityLabel="Hide amounts on widgets"
                   trackColor={{ true: c.primary, false: c.inputBorder }}
                   thumbColor={c.onColor}
                 />
@@ -254,7 +293,8 @@ export default function SettingsScreen() {
 
         {/* Sign Out */}
         <TouchableOpacity
-          onPress={() => signOut()}
+          onPress={() => setConfirmSignOut(true)}
+          accessibilityRole="button"
           style={{
             borderWidth: 1, borderColor: c.inputBorder, borderRadius: 16,
             paddingVertical: 16, alignItems: 'center', backgroundColor: c.card,
@@ -264,6 +304,18 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
       </ScrollView>
+      <AppAlert
+        visible={confirmSignOut}
+        icon="👋"
+        title="Sign out?"
+        message="You'll need to sign in again to see your money. Your data stays safe in your account."
+        confirmLabel="Sign out"
+        confirmDestructive
+        onClose={() => setConfirmSignOut(false)}
+        onConfirm={() => {
+          signOut().catch(() => toast.show('Couldn’t sign out — try again', { type: 'error' }));
+        }}
+      />
     </SafeAreaView>
   );
 }

@@ -29,8 +29,8 @@ import type { Theme } from '@/lib/theme';
 import { bankColor } from '@/lib/bankColors';
 import { CLEANUP_KEY, attentionCount, useLooksFine, type CleanupResponse } from '@/lib/cleanup';
 import {
-  DEFAULT_FILTERS, PERIOD_LABEL, SORT_LABEL, SOURCE_LABEL, TYPE_LABEL,
-  activeFilterCount, filterParams, groupByDay, summarize,
+  DEFAULT_FILTERS, SORT_LABEL, SOURCE_LABEL, TYPE_LABEL,
+  activeFilterCount, filterParams, groupByDay, periodLabel, summarize,
   type TxFilters, type TxType, type TypeTotal,
 } from '@income/core/txView';
 
@@ -104,6 +104,33 @@ export default function TransactionsScreen() {
     setShowSheet(true);
     router.setParams({ add: undefined });
   }, [addParam]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Deep links from other screens open a filtered list, e.g.
+  // router.push({ pathname: '/(tabs)/transactions', params: { categoryId, period: 'this-month' } }).
+  // Applied once (replacing the current filters, search cleared), then cleared so
+  // coming back to the tab later doesn't re-apply them.
+  const link = useLocalSearchParams<{
+    categoryId?: string; type?: string; bankId?: string; period?: string; from?: string; to?: string;
+  }>();
+  useEffect(() => {
+    const { categoryId, type, bankId, period, from, to } = link;
+    if (!categoryId && !type && !bankId && !period && !from && !to) return;
+    const isDay = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    const next: TxFilters = { ...DEFAULT_FILTERS };
+    if (categoryId) next.categoryId = categoryId;
+    if (bankId) next.bankId = bankId;
+    if (type && (type === 'DEBIT' || type === 'CREDIT' || type === 'REFUND' || type === 'INVESTMENT' || type === 'TRANSFER')) next.type = type;
+    if (isDay(from) || isDay(to)) {
+      next.period = 'custom';
+      next.from = isDay(from) ? from : to;
+      if (isDay(from) && isDay(to) && to !== from) next.to = to;
+    } else if (period && (['all', 'this-month', 'last-month', 'last-3', 'this-year'] as const).includes(period as never)) {
+      next.period = period as TxFilters['period'];
+    }
+    setFilters(next);
+    setSearchInput('');
+    router.setParams({ categoryId: undefined, type: undefined, bankId: undefined, period: undefined, from: undefined, to: undefined });
+  }, [link.categoryId, link.type, link.bankId, link.period, link.from, link.to]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const effective = useMemo(() => ({ ...filters, search }), [filters, search]);
   // Period ranges are fixed when the filter is picked, so the query key stays stable.
@@ -401,7 +428,7 @@ export default function TransactionsScreen() {
 
   // Removable chips for every active filter, so it's obvious why the list is short.
   const activeChips: { key: string; label: string; clear: () => void }[] = [];
-  if (filters.period !== 'all') activeChips.push({ key: 'period', label: PERIOD_LABEL[filters.period], clear: () => setFilters(f => ({ ...f, period: 'all' })) });
+  if (filters.period !== 'all') activeChips.push({ key: 'period', label: periodLabel(filters), clear: () => setFilters(f => ({ ...f, period: 'all', from: '', to: '' })) });
   if (filters.type) activeChips.push({ key: 'type', label: TYPE_LABEL[filters.type], clear: () => setFilters(f => ({ ...f, type: '' })) });
   if (filters.bankId) activeChips.push({ key: 'bank', label: bankName(filters.bankId), clear: () => setFilters(f => ({ ...f, bankId: '' })) });
   if (filters.categoryId) activeChips.push({ key: 'cat', label: catName(filters.categoryId), clear: () => setFilters(f => ({ ...f, categoryId: '' })) });
@@ -413,7 +440,7 @@ export default function TransactionsScreen() {
       {/* Summary for whatever is currently shown */}
       <View style={styles.summary}>
         <View style={styles.summaryTop}>
-          <Text style={styles.summaryTitle}>{PERIOD_LABEL[filters.period]}</Text>
+          <Text style={styles.summaryTitle}>{periodLabel(filters)}</Text>
           <TouchableOpacity
             style={[styles.fixPill, toFix > 0 && styles.fixPillAlert]}
             onPress={() => { hSelect(); router.push('/cleanup'); }}
@@ -525,7 +552,11 @@ export default function TransactionsScreen() {
         initialType={newType}
         categories={categories ?? []}
         onClose={() => { setShowSheet(false); setEditingTx(null); }}
-        onSuccess={invalidateMoney}
+        onSuccess={saved => {
+          invalidateMoney();
+          // Edits update the row in place (and may show their own "remember name" toast).
+          if (saved && !saved.isEdit) toast.show(`Added ${formatINR(saved.amount)} · ${saved.merchant}`, { type: 'success' });
+        }}
       />
       <TxFilterSheet
         visible={showFilters}
@@ -765,7 +796,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   clearAll: { paddingHorizontal: 6, paddingVertical: 5 },
   clearAllText: { fontSize: 12, color: c.primary, fontWeight: '700' },
 
-  list: { paddingHorizontal: 12, paddingBottom: 120 },
+  list: { paddingHorizontal: 12, paddingBottom: 88 },
   dayHeader: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline',
     backgroundColor: c.bg, paddingTop: 10, paddingBottom: 6, paddingHorizontal: 4,
@@ -803,7 +834,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   transfer: { color: c.textMuted },
 
   fab: {
-    position: 'absolute', bottom: 104, right: 20,
+    position: 'absolute', bottom: 20, right: 20,
     width: 52, height: 52, borderRadius: 26,
     backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center',
     shadowColor: c.primary, shadowOffset: { width: 0, height: 4 },

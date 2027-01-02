@@ -9,6 +9,7 @@ import { useAuth } from '@clerk/clerk-expo';
 import { apiFetch } from '@/lib/api';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { dayKey } from '@income/core/txView';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 const COLORS = ['#f43f5e', '#6366f1', '#22c55e', '#eab308', '#ec4899', '#06b6d4', '#f97316'];
@@ -64,7 +65,7 @@ export default function Celebration() {
   useEffect(() => {
     const self = (data ?? []).find(e => e.isSelf && e.isToday);
     if (!self) return;
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = dayKey(new Date()); // local day (toISOString is UTC)
     SecureStore.getItemAsync('velora-celebrated').then(last => {
       if (last === todayKey) return;
       setOccasion(self);

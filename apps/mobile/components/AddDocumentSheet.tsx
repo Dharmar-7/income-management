@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  Modal, View, Text, TextInput, TouchableOpacity, ScrollView,
+  Animated, Modal, View, Text, TextInput, TouchableOpacity, ScrollView,
   ActivityIndicator, Image, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +14,10 @@ import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import IconButton from '@/components/IconButton';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hSuccess, hError } from '@/lib/haptics';
 import { defaultDocName, fileIcon, fileKindLabel, isPreviewableImage, resolveMimeType } from '@income/core/fileTypes';
 
 const CATEGORIES = ['Insurance', 'ID', 'Vehicle', 'Warranty', 'Receipt', 'Other'];
@@ -49,7 +53,16 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
   function reset() {
     setPicked(null); setName(''); setCategory('Other'); setExpiresAt(''); setNote('');
   }
-  function handleClose() { reset(); onClose(); }
+  function handleClose() { reset(); setTried(false); onClose(); }
+
+  const [tried, setTried] = useState(false); // Save tapped → inline hints
+  const noteRef = useRef<TextInput>(null);
+  // The form always opens blank, so "dirty" = anything picked or typed.
+  const dirty = !loading && (!!picked || !!name || category !== 'Other' || !!expiresAt || !!note);
+  const guard = useDiscardGuard(dirty, handleClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
+  const fileError = picked ? '' : 'Take a photo, choose an image or attach a file';
+  const nameError = name.trim() ? '' : 'Give the document a name';
 
   function takeAsset(a: ImagePicker.ImagePickerAsset | undefined) {
     if (!a?.base64) return;
@@ -99,8 +112,7 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
   }
 
   async function handleSubmit() {
-    if (!picked) { setAlertInfo({ title: 'No file', message: 'Take a photo, choose an image, or attach a file first.' }); return; }
-    if (!name.trim()) { setAlertInfo({ title: 'Missing name', message: 'Give the document a name.' }); return; }
+    if (!picked || fileError || nameError) { setTried(true); hError(); return; }
     setLoading(true);
     try {
       const token = await getToken();
@@ -115,7 +127,9 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
           expiresAt: expiresAt || undefined,
         }),
       });
+      hSuccess();
       reset();
+      setTried(false);
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -127,14 +141,16 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
 
   return (
     <>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
+      <Modal visible={visible} animationType="slide" transparent onRequestClose={guard.requestClose}>
         <View style={styles.modalRoot}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={handleClose} />
-          <View style={[styles.sheet, { paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24), marginBottom: keyboardHeight }]}>
-            <View style={styles.handle} />
-            <View style={styles.header}>
-              <Text style={styles.title}>+ Add Document</Text>
-              <TouchableOpacity onPress={handleClose}><Text style={styles.closeBtn}>✕</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={guard.requestClose} />
+          <Animated.View style={[styles.sheet, { paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24), marginBottom: keyboardHeight }, drag.sheetStyle]}>
+            <View {...drag.handlers}>
+              <View style={styles.handle} />
+              <View style={styles.header}>
+                <Text style={styles.title}>+ Add Document</Text>
+                <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textFaint} style={{ marginRight: -10 }} />
+              </View>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
@@ -169,11 +185,13 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
                   </TouchableOpacity>
                 </View>
               )}
+              {tried && !!fileError && <Text style={[styles.errorHint, { marginTop: -8, marginBottom: 12 }]}>{fileError}</Text>}
 
               {/* Name */}
               <View style={styles.field}>
                 <Text style={styles.label}>Name</Text>
-                <TextInput value={name} onChangeText={setName} placeholder="e.g. Bike Insurance 2026" placeholderTextColor={c.textFaint} style={styles.input} maxLength={200} />
+                <TextInput value={name} onChangeText={setName} placeholder="e.g. Bike Insurance 2026" placeholderTextColor={c.textFaint} style={[styles.input, tried && !!nameError && styles.inputError]} maxLength={200} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => noteRef.current?.focus()} />
+                {tried && !!nameError && <Text style={styles.errorHint}>{nameError}</Text>}
               </View>
 
               {/* Category */}
@@ -196,16 +214,17 @@ export default function AddDocumentSheet({ visible, onClose, onSuccess }: Props)
               {/* Note */}
               <View style={styles.field}>
                 <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
-                <TextInput value={note} onChangeText={setNote} placeholder="e.g. Policy no. 12345" placeholderTextColor={c.textFaint} style={styles.input} maxLength={300} />
+                <TextInput ref={noteRef} value={note} onChangeText={setNote} placeholder="e.g. Policy no. 12345" placeholderTextColor={c.textFaint} style={styles.input} maxLength={300} returnKeyType="done" />
               </View>
 
-              <TouchableOpacity style={[styles.submitBtn, loading && { opacity: 0.6 }]} onPress={handleSubmit} disabled={loading}>
+              <TouchableOpacity style={[styles.submitBtn, (loading || !!fileError || !!nameError) && { opacity: 0.5 }]} onPress={handleSubmit} disabled={loading}>
                 {loading ? <ActivityIndicator color={c.onColor} /> : <Text style={styles.submitText}>Save Document</Text>}
               </TouchableOpacity>
             </ScrollView>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
+      {guard.discardAlert}
 
       <AppAlert visible={alertInfo !== null} title={alertInfo?.title ?? ''} message={alertInfo?.message ?? ''} onClose={() => setAlertInfo(null)} />
     </>
@@ -219,7 +238,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   handle: { width: 40, height: 4, backgroundColor: c.inputBorder, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   pickRow: { flexDirection: 'row', gap: 12, marginBottom: 16 },
   pickBtn: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 22, borderRadius: 14, borderWidth: 1, borderColor: c.inputBorder, backgroundColor: c.inputBg },
@@ -233,6 +251,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   field: { marginBottom: 14 },
   label: { fontSize: 12, fontWeight: '500', color: c.textMuted, marginBottom: 6 },
   input: { borderWidth: 1, borderColor: c.inputBorder, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: c.text, backgroundColor: c.inputBg },
+
+  inputError: { borderColor: c.danger },
+  errorHint: { fontSize: 12, color: c.danger, marginTop: 5, marginLeft: 2 },
 
   chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 99, borderWidth: 1, borderColor: c.inputBorder, backgroundColor: c.card },
   chipActive: { backgroundColor: c.primary, borderColor: c.primary },

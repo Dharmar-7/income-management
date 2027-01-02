@@ -27,7 +27,7 @@ export default function CountryPicker({
   const styles = useMemo(() => makeStyles(c), [c]);
   const toast = useToast();
 
-  const [mode, setMode] = useState<Mode>('remote');
+  const [mode, setMode] = useState<Mode>('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState('');
 
@@ -63,7 +63,7 @@ export default function CountryPicker({
   function apply() {
     const next = mode === 'remote' ? 'remote'
       : mode === 'all' ? 'all'
-      : (selected.length ? selected.join(',') : 'remote');
+      : (selected.length ? selected.join(',') : 'all');
     onApply(next);
     onClose();
   }
@@ -95,21 +95,21 @@ export default function CountryPicker({
             </Text>
           </View>
 
-          {/* Remote / All quick modes */}
+          {/* All / Remote quick modes */}
           <View style={styles.modesRow}>
-            <TouchableOpacity
-              style={[styles.modeChip, mode === 'remote' && styles.modeChipOn]}
-              onPress={() => { hSelect(); setMode('remote'); setSelected([]); }}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.modeText, mode === 'remote' && styles.modeTextOn]}>🌍 Remote</Text>
-            </TouchableOpacity>
             <TouchableOpacity
               style={[styles.modeChip, mode === 'all' && styles.modeChipOn]}
               onPress={() => { hSelect(); setMode('all'); setSelected([]); }}
               activeOpacity={0.8}
             >
               <Text style={[styles.modeText, mode === 'all' && styles.modeTextOn]}>🌐 All major markets</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modeChip, mode === 'remote' && styles.modeChipOn]}
+              onPress={() => { hSelect(); setMode('remote'); setSelected([]); }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.modeText, mode === 'remote' && styles.modeTextOn]}>🌍 Remote</Text>
             </TouchableOpacity>
           </View>
 

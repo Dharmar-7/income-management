@@ -1,9 +1,10 @@
 import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
 import {
   readSnapshot, writeSnapshot, readHideAmounts, readNewsTabs, writeNewsTab, newsFor, withNews, isNewsCategory,
+  readNotesOpen, writeNoteOpen,
   WIDGET_NAMES, type WidgetName, type NewsCategory,
 } from './snapshot';
-import { renderWidget, REFRESH_NEWS, SET_NEWS_TAB } from './VeloraWidgets';
+import { renderWidget, REFRESH_NEWS, SET_NEWS_TAB, OPEN_NOTE, CLOSE_NOTE } from './VeloraWidgets';
 import { loadNews } from './refresh';
 import { TOGGLE_HABIT, toggleHabitTap } from './habitTaps';
 
@@ -24,6 +25,7 @@ export async function widgetTaskHandler({
   const name = widgetInfo.widgetName as WidgetName;
   if (widgetAction === 'WIDGET_DELETED') {
     if (name === 'VeloraNews') await writeNewsTab(widgetInfo.widgetId, null);
+    if (name === 'VeloraNotes') await writeNoteOpen(widgetInfo.widgetId, null);
     return;
   }
   if (!(WIDGET_NAMES as readonly string[]).includes(name)) return;
@@ -33,6 +35,18 @@ export async function widgetTaskHandler({
     const id = clickActionData?.id;
     if (typeof id === 'string') await toggleHabitTap(id);
   }
+
+  // Notes: open a note in full inside this widget, or go back to the list.
+  let openNoteId: string | null = null;
+  if (name === 'VeloraNotes') {
+    if (widgetAction === 'WIDGET_CLICK' && clickAction === OPEN_NOTE && typeof clickActionData?.id === 'string') {
+      await writeNoteOpen(widgetInfo.widgetId, clickActionData.id);
+    } else if (widgetAction === 'WIDGET_CLICK' && clickAction === CLOSE_NOTE) {
+      await writeNoteOpen(widgetInfo.widgetId, null);
+    }
+    openNoteId = (await readNotesOpen())[widgetInfo.widgetId] ?? null;
+  }
+  const size = { width: widgetInfo.width, height: widgetInfo.height };
 
   let snap = await readSnapshot();
   const hide = await readHideAmounts();
@@ -58,5 +72,5 @@ export async function widgetTaskHandler({
     }
   }
 
-  draw(renderWidget(name, snap, hide, { newsCategory }));
+  draw(renderWidget(name, snap, hide, { newsCategory, openNoteId, size }));
 }

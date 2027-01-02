@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  Modal, View, Text, TextInput, TouchableOpacity,
+  Animated, Modal, View, Text, TextInput, TouchableOpacity,
   ScrollView, ActivityIndicator, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,10 @@ import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useTheme } from '@/context/ThemeContext';
+import IconButton from '@/components/IconButton';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hError, hSuccess } from '@/lib/haptics';
 import SlowSaveHint from '@/components/SlowSaveHint';
 import type { Theme } from '@/lib/theme';
 
@@ -57,14 +61,25 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
   const [manualAmount, setManualAmount] = useState('');
   const [showPicker, setShowPicker] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState('');           // server error
+  const [manualError, setManualError] = useState(''); // bad "type an amount" entry
+  const [tried, setTried] = useState(false);          // Save tapped → inline hints
+  const manualRef = useRef<TextInput>(null);
 
   useEffect(() => {
     if (visible) {
       setPersonName(''); setDirection('SENT'); setNote('');
       setLegs([]); setManualAmount(''); setShowPicker(false); setError('');
+      setManualError(''); setTried(false);
     }
   }, [visible]);
+
+  // Always opens blank — anything entered counts as changes.
+  const dirty = !saving && (
+    personName !== '' || note !== '' || legs.length > 0 || manualAmount !== '' || direction !== 'SENT'
+  );
+  const guard = useDiscardGuard(dirty, onClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
 
   const { data: txData } = useQuery<{ data: RecentTx[] }>({
     queryKey: ['transactions', 'recent-for-settle'],
@@ -83,6 +98,12 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
   const legShare = (l: Leg) => parseFloat(l.amountStr) || 0;
   const total = legs.reduce((sum, l) => sum + legShare(l), 0);
 
+  // Inline validation (shown once Save has been tapped).
+  const personError = personName.trim() ? '' : 'Who is this with?';
+  const legsError = legs.length === 0 ? 'Add at least one transfer — pick one or type an amount'
+    : legs.some(l => legShare(l) <= 0) ? 'Every row needs an amount above ₹0' : '';
+  const canSave = !personError && !legsError;
+
   function addTxLeg(tx: RecentTx) {
     setLegs(prev => [...prev, {
       key: keyRef.current++, amountStr: String(tx.amount), fullAmount: tx.amount,
@@ -93,8 +114,8 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
 
   function addManualLeg() {
     const amt = parseFloat(manualAmount);
-    if (!manualAmount || isNaN(amt) || amt <= 0) { setError('Enter a valid amount to add.'); return; }
-    setError('');
+    if (!manualAmount || isNaN(amt) || amt <= 0) { setManualError('Enter an amount above ₹0 to add'); return; }
+    setManualError('');
     setLegs(prev => [...prev, { key: keyRef.current++, amountStr: manualAmount, label: 'Manual amount', occurredAt: new Date().toISOString() }]);
     setManualAmount('');
   }
@@ -114,9 +135,7 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
   }
 
   async function handleSubmit() {
-    if (!personName.trim()) { setError('Person name is required.'); return; }
-    if (legs.length === 0) { setError('Add at least one transfer.'); return; }
-    if (legs.some(l => legShare(l) <= 0)) { setError('Every row needs an amount above 0.'); return; }
+    if (!canSave) { setTried(true); hError(); return; }
     setSaving(true);
     setError('');
     try {
@@ -135,6 +154,7 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
           })),
         }),
       });
+      hSuccess();
       onSaved(created);
     } catch (e: any) {
       setError(e.message ?? 'Something went wrong.');
@@ -144,11 +164,18 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={guard.requestClose}>
       <View style={s.overlay}>
-        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, kb) + 20 }]}>
-          <View style={s.handle} />
-          <Text style={s.title}>New Settlement Tab</Text>
+        <Animated.View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, kb) + 20 }, drag.sheetStyle]}>
+          {/* Handle + header: drag down to close */}
+          <View {...drag.handlers}>
+            <View style={s.handle} />
+            <View style={s.header}>
+              <Text style={s.title}>New Settlement Tab</Text>
+              <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textMuted} style={{ marginRight: -10 }} />
+            </View>
+          </View>
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {/* Direction */}
@@ -170,12 +197,17 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
             {/* Person */}
             <Text style={s.label}>Person / Contact</Text>
             <TextInput
-              style={s.input}
+              style={[s.input, tried && !!personError && s.inputError]}
               placeholder="e.g. Ravi, Mom, Colleague"
               placeholderTextColor={c.textMuted}
               value={personName}
               onChangeText={setPersonName}
+              autoCapitalize="words"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => manualRef.current?.focus()}
             />
+            {tried && !!personError && <Text style={s.fieldError}>{personError}</Text>}
 
             {/* The sends list */}
             <Text style={s.label}>{direction === 'SENT' ? 'Sends' : 'Receipts'} on this tab</Text>
@@ -198,9 +230,14 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
                           value={l.amountStr}
                           onChangeText={t => setLegAmount(l.key, t)}
                         />
-                        <TouchableOpacity onPress={() => removeLeg(l.key)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={s.legRemove}>✕</Text>
-                        </TouchableOpacity>
+                        <IconButton
+                          icon="✕"
+                          label={`Remove ${l.label}`}
+                          onPress={() => removeLeg(l.key)}
+                          size={15}
+                          textStyle={s.legRemove}
+                          style={{ minWidth: 32, minHeight: 32 }}
+                        />
                       </View>
                       {remainder > 0 && (
                         <Text style={s.legSplit}>
@@ -216,6 +253,8 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
                 </View>
               </View>
             )}
+
+            {tried && !!legsError && <Text style={s.fieldError}>{legsError}</Text>}
 
             {/* Add from recent transactions */}
             <TouchableOpacity style={s.linkBtn} onPress={() => setShowPicker(v => !v)}>
@@ -242,17 +281,21 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
             {/* Or add a manual amount */}
             <View style={s.manualRow}>
               <TextInput
-                style={[s.input, { flex: 1 }]}
+                ref={manualRef}
+                style={[s.input, { flex: 1 }, !!manualError && s.inputError]}
                 placeholder="Or type an amount (₹)"
                 placeholderTextColor={c.textMuted}
                 keyboardType="decimal-pad"
                 value={manualAmount}
-                onChangeText={setManualAmount}
+                onChangeText={t => { setManualAmount(t); if (manualError) setManualError(''); }}
+                returnKeyType="done"
+                onSubmitEditing={() => { if (manualAmount) addManualLeg(); }}
               />
               <TouchableOpacity style={s.manualAddBtn} onPress={addManualLeg}>
                 <Text style={s.manualAddText}>Add</Text>
               </TouchableOpacity>
             </View>
+            {!!manualError && <Text style={s.fieldError}>{manualError}</Text>}
 
             {/* Note */}
             <Text style={s.label}>Note (optional)</Text>
@@ -269,17 +312,24 @@ export default function AddSettlementSheet({ visible, onClose, onSaved }: Props)
           </ScrollView>
 
           <View style={s.footer}>
-            <TouchableOpacity style={s.cancelBtn} onPress={onClose}>
+            <TouchableOpacity style={s.cancelBtn} onPress={guard.requestClose}>
               <Text style={s.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={s.saveBtn} onPress={handleSubmit} disabled={saving}>
+            <TouchableOpacity
+              style={[s.saveBtn, (saving || !canSave) && { opacity: 0.5 }]}
+              onPress={handleSubmit}
+              disabled={saving}
+              accessibilityState={{ disabled: saving || !canSave }}
+            >
               {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Create tab{legs.length ? ` · ${formatINR(total)}` : ''}</Text>}
             </TouchableOpacity>
           </View>
           {saving && <SlowSaveHint />}
-        </View>
+        </Animated.View>
       </View>
     </Modal>
+    {guard.discardAlert}
+    </>
   );
 }
 
@@ -288,7 +338,10 @@ function makeStyles(c: Theme) {
     overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
     sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '92%' },
     handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: c.border, alignSelf: 'center', marginBottom: 16 },
-    title: { color: c.text, fontSize: 18, fontWeight: '800', marginBottom: 8 },
+    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+    title: { color: c.text, fontSize: 18, fontWeight: '800' },
+    inputError: { borderColor: c.danger },
+    fieldError: { color: c.danger, fontSize: 12, marginTop: 5, marginLeft: 2 },
     label: { color: c.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 12 },
     input: { backgroundColor: c.bg, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, color: c.text, fontSize: 15 },
     helperText: { color: '#6366f1', fontSize: 12, lineHeight: 17, marginTop: 6, paddingHorizontal: 2 },
@@ -307,7 +360,7 @@ function makeStyles(c: Theme) {
       minWidth: 74, textAlign: 'right', color: c.text, fontSize: 13, fontWeight: '700',
       paddingVertical: 5, paddingHorizontal: 8, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.card,
     },
-    legRemove: { color: '#ef4444', fontSize: 15, fontWeight: '700', paddingLeft: 2 },
+    legRemove: { color: c.danger, fontWeight: '700' },
     legSplit: { color: '#6366f1', fontSize: 11, fontWeight: '600', paddingHorizontal: 12, paddingBottom: 8 },
     legTotalRow: { flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: 'rgba(99,102,241,0.06)' },
     legTotalLabel: { color: c.textMuted, fontSize: 13, fontWeight: '700' },

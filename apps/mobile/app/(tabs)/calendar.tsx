@@ -4,15 +4,20 @@ import { useAuth } from '@clerk/clerk-expo';
 import * as Notifications from 'expo-notifications';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
-  ActivityIndicator, RefreshControl,
+  RefreshControl,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { apiFetch } from '@/lib/api';
 import AddEventSheet, { type EditingEvent } from '@/components/AddEventSheet';
-import AppAlert from '@/components/AppAlert';
 import { rescheduleAllEvents, cancelEventNotification } from '@/lib/eventNotifications';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { useUndoDelete } from '@/hooks/useUndoDelete';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
+import { hSelect } from '@/lib/haptics';
 
 type Kind = 'bill' | 'income' | 'emi' | 'goal' | 'reminder' | 'event';
 type EventType = 'BIRTHDAY' | 'ANNIVERSARY' | 'MEMORIAL' | 'FESTIVAL' | 'CUSTOM';
@@ -65,14 +70,12 @@ export default function CalendarScreen() {
   const styles = useMemo(() => makeStyles(c), [c]);
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   const [addOpen, setAddOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<Occasion | null>(null);
   // Which type sections of the occasions catalog are expanded.
   const [openTypes, setOpenTypes] = useState<Record<string, boolean>>({});
-  const [alertData, setAlertData] = useState<{
-    title: string; message: string; confirmLabel?: string; confirmDestructive?: boolean; onConfirm?: () => void;
-  } | null>(null);
 
   useEffect(() => { Notifications.requestPermissionsAsync().catch(() => {}); }, []);
 
@@ -113,23 +116,27 @@ export default function CalendarScreen() {
   function openEdit(o: Occasion) { setEditingEvent(o); setAddOpen(true); }
   function closeSheet() { setAddOpen(false); setEditingEvent(null); }
 
+  // Delete with Undo: hidden at once, deleted on the server when the Undo window closes.
+  const { hidden, remove } = useUndoDelete<Occasion>({
+    describe: o => o.title,
+    commit: async o => {
+      const token = await getToken();
+      await apiFetch(`/events/${o.id}`, token!, { method: 'DELETE' });
+      await cancelEventNotification(o.id).catch(() => {}); // don't let a deleted occasion still ring
+      invalidate();
+    },
+  });
+
   function deleteEvent(o: Occasion) {
-    setAlertData({
-      title: 'Delete Occasion',
-      message: `Delete "${o.title}"? This cannot be undone.`,
-      confirmLabel: 'Delete',
-      confirmDestructive: true,
-      onConfirm: async () => {
-        try {
-          const token = await getToken();
-          await apiFetch(`/events/${o.id}`, token!, { method: 'DELETE' });
-          await cancelEventNotification(o.id); // don't let a deleted occasion still ring
-          invalidate();
-        } catch {
-          setAlertData({ title: 'Error', message: 'Failed to delete occasion.' });
-        }
-      },
-    });
+    remove(o);
+  }
+
+  // Agenda rows open the screen that owns them.
+  function agendaTarget(k: Kind): '/(tabs)/recurring' | '/(tabs)/loans' | '/(tabs)/savings' | null {
+    if (k === 'bill' || k === 'income') return '/(tabs)/recurring';
+    if (k === 'emi') return '/(tabs)/loans';
+    if (k === 'goal') return '/(tabs)/savings';
+    return null;
   }
 
   const groups = useMemo(() => {
@@ -143,7 +150,10 @@ export default function CalendarScreen() {
     return out;
   }, [calQuery.data]);
 
-  const occasions = eventsQuery.data ?? []; // API returns soonest-first
+  const occasions = useMemo(
+    () => (eventsQuery.data ?? []).filter(o => !hidden.has(o.id)), // API returns soonest-first
+    [eventsQuery.data, hidden],
+  );
   // Occasions grouped by type, in a fixed order, empty types dropped.
   const typeGroups = useMemo(
     () =>
@@ -170,11 +180,11 @@ export default function CalendarScreen() {
       )}
 
       {loading ? (
-        <ActivityIndicator style={{ marginTop: 40 }} color={c.text} />
+        <SkeletonList count={4} />
       ) : (
         <ScrollView
           contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={calQuery.isFetching || eventsQuery.isFetching} onRefresh={() => { calQuery.refetch(); eventsQuery.refetch(); }} />}
+          refreshControl={<RefreshControl refreshing={calQuery.isRefetching || eventsQuery.isRefetching} onRefresh={() => { calQuery.refetch(); eventsQuery.refetch(); }} tintColor={c.textMuted} />}
         >
           {/* Occasions */}
           <View style={styles.headerRow}>
@@ -186,6 +196,12 @@ export default function CalendarScreen() {
               <Text style={styles.addBtnText}>+ Occasion</Text>
             </TouchableOpacity>
           </View>
+
+          {eventsQuery.isError && !eventsQuery.data && (
+            <View style={[styles.card, { marginBottom: 8 }]}>
+              <ErrorState compact what="your occasions" onRetry={() => eventsQuery.refetch()} />
+            </View>
+          )}
 
           {occasions.length > 0 && (() => {
             const renderOccasion = (o: Occasion, i: number) => (
@@ -199,9 +215,7 @@ export default function CalendarScreen() {
                     {o.isSelf ? '  ·  you' : o.personName ? `  ·  ${o.personName}` : ''}
                   </Text>
                 </View>
-                <TouchableOpacity onPress={() => deleteEvent(o)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={styles.deleteIcon}>🗑️</Text>
-                </TouchableOpacity>
+                <IconButton icon="🗑️" label={`Delete ${o.title}`} size={16} style={{ marginVertical: -10, marginRight: -8 }} onPress={() => deleteEvent(o)} />
               </TouchableOpacity>
             );
 
@@ -248,7 +262,11 @@ export default function CalendarScreen() {
 
           {/* Upcoming agenda */}
           <Text style={[styles.sectionTitle, { marginTop: 8 }]}>Upcoming (60 days)</Text>
-          {groups.length === 0 ? (
+          {calQuery.isError && !calQuery.data ? (
+            <View style={styles.card}>
+              <ErrorState compact what="your upcoming agenda" onRetry={() => calQuery.refetch()} />
+            </View>
+          ) : groups.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyIcon}>📅</Text>
               <Text style={styles.emptyText}>Nothing coming up.</Text>
@@ -259,8 +277,18 @@ export default function CalendarScreen() {
               <View key={g.key} style={styles.group}>
                 <Text style={styles.dayLabel}>{g.label}</Text>
                 <View style={styles.card}>
-                  {g.events.map((e, i) => (
-                    <View key={i} style={[styles.row, i > 0 && styles.rowBorder]}>
+                  {g.events.map((e, i) => {
+                    const target = agendaTarget(e.kind);
+                    return (
+                    <TouchableOpacity
+                      key={i}
+                      style={[styles.row, i > 0 && styles.rowBorder]}
+                      disabled={!target}
+                      activeOpacity={0.7}
+                      onPress={() => { if (target) { hSelect(); router.push(target); } }}
+                      accessibilityRole={target ? 'button' : undefined}
+                      accessibilityLabel={target ? `${e.title}, ${KIND_LABEL[e.kind]}. Open ${e.kind === 'emi' ? 'Loans' : e.kind === 'goal' ? 'Savings' : 'Recurring'}` : undefined}
+                    >
                       <Text style={styles.rowIcon}>{e.icon}</Text>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.rowTitle} numberOfLines={1}>{e.title}</Text>
@@ -271,8 +299,10 @@ export default function CalendarScreen() {
                           {e.kind === 'income' ? '+' : ''}{formatINR(e.amount)}
                         </Text>
                       )}
-                    </View>
-                  ))}
+                      {target && <Text style={styles.chevron}>›</Text>}
+                    </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             ))
@@ -281,15 +311,6 @@ export default function CalendarScreen() {
         </ScrollView>
       )}
 
-      <AppAlert
-        visible={!!alertData}
-        title={alertData?.title ?? ''}
-        message={alertData?.message ?? ''}
-        confirmLabel={alertData?.confirmLabel}
-        confirmDestructive={alertData?.confirmDestructive}
-        onClose={() => setAlertData(null)}
-        onConfirm={alertData?.onConfirm}
-      />
     </SafeAreaView>
   );
 }
@@ -300,7 +321,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
   heading: { fontSize: 22, fontWeight: '700', color: c.text },
   sub: { fontSize: 13, color: c.textFaint, marginTop: 2 },
-  addBtn: { backgroundColor: c.primary, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8 },
+  addBtn: { backgroundColor: c.primary, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8, minHeight: 36, justifyContent: 'center' },
   addBtnText: { color: c.onColor, fontSize: 13, fontWeight: '700' },
 
   section: { marginBottom: 8 },
@@ -332,7 +353,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   rowSub: { fontSize: 11, color: c.textFaint, marginTop: 2 },
   rowKind: { fontSize: 11, fontWeight: '600', marginTop: 2 },
   rowAmount: { fontSize: 14, fontWeight: '700' },
-  deleteIcon: { fontSize: 16 },
+  chevron: { fontSize: 18, color: c.textFaint, marginLeft: -4 },
 
   emptyCard: { backgroundColor: c.card, borderRadius: 14, padding: 28, alignItems: 'center', borderWidth: 1, borderColor: c.cardBorder, marginTop: 8 },
   emptyIcon: { fontSize: 32, marginBottom: 8 },

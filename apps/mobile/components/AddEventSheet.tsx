@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  Modal, View, Text, TextInput, TouchableOpacity, ScrollView,
+  Animated, Modal, View, Text, TextInput, TouchableOpacity, ScrollView,
   ActivityIndicator, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,11 @@ import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import IconButton from '@/components/IconButton';
+import { useDiscardGuard } from '@/lib/useDiscardGuard';
+import { useSheetDrag } from '@/lib/useSheetDrag';
+import { hSuccess, hError } from '@/lib/haptics';
+import { dayKey } from '@income/core/txView';
 
 type EventType = 'BIRTHDAY' | 'ANNIVERSARY' | 'MEMORIAL' | 'FESTIVAL' | 'CUSTOM';
 
@@ -57,17 +62,32 @@ export default function AddEventSheet({ visible, onClose, onSuccess, editing }: 
 
   const [title, setTitle] = useState(editing?.title ?? '');
   const [type, setType] = useState<EventType>(editing?.type ?? 'BIRTHDAY');
-  const [date, setDate] = useState(editing ? editing.date.slice(0, 10) : '');
+  const [date, setDate] = useState(editing ? dayKey(new Date(editing.date)) : '');
   const [isSelf, setIsSelf] = useState(editing?.isSelf ?? false);
   const [personName, setPersonName] = useState(editing?.personName ?? '');
   const [notifyDaysBefore, setNotifyDaysBefore] = useState(editing?.notifyDaysBefore ?? 0);
   const [note, setNote] = useState(editing?.note ?? '');
   const [loading, setLoading] = useState(false);
   const [alertInfo, setAlertInfo] = useState<{ title: string; message: string } | null>(null);
+  const [tried, setTried] = useState(false); // Save tapped → inline hints for missing fields
+  const personRef = useRef<TextInput>(null);
+  const noteRef = useRef<TextInput>(null);
+
+  // The values the form opened with; "dirty" = anything differs.
+  const initial = useRef({ title, type, date, isSelf, personName, notifyDaysBefore, note }).current;
+  const dirty = !loading && (
+    title !== initial.title || type !== initial.type || date !== initial.date || isSelf !== initial.isSelf ||
+    personName !== initial.personName || notifyDaysBefore !== initial.notifyDaysBefore || note !== initial.note
+  );
+  const guard = useDiscardGuard(dirty, onClose);
+  const drag = useSheetDrag(visible, guard.requestClose);
+  const titleError = title.trim() ? '' : 'Give it a title';
+  const dateError = date ? '' : 'Pick the date';
 
   async function handleSubmit() {
-    if (!title.trim() || !date) {
-      setAlertInfo({ title: 'Missing fields', message: 'Title and date are required.' });
+    if (titleError || dateError) {
+      setTried(true);
+      hError();
       return;
     }
     setLoading(true);
@@ -87,6 +107,7 @@ export default function AddEventSheet({ visible, onClose, onSuccess, editing }: 
       } else {
         await apiFetch('/events', token!, { method: 'POST', body: JSON.stringify(body) });
       }
+      hSuccess();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -98,14 +119,16 @@ export default function AddEventSheet({ visible, onClose, onSuccess, editing }: 
 
   return (
     <>
-      <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Modal visible={visible} animationType="slide" transparent onRequestClose={guard.requestClose}>
         <View style={styles.modalRoot}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-          <View style={[styles.sheet, { paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24), marginBottom: keyboardHeight }]}>
-            <View style={styles.handle} />
-            <View style={styles.header}>
-              <Text style={styles.title}>{isEdit ? 'Edit Occasion' : '+ New Occasion'}</Text>
-              <TouchableOpacity onPress={onClose}><Text style={styles.closeBtn}>✕</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={guard.requestClose} />
+          <Animated.View style={[styles.sheet, { paddingBottom: keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 24), marginBottom: keyboardHeight }, drag.sheetStyle]}>
+            <View {...drag.handlers}>
+              <View style={styles.handle} />
+              <View style={styles.header}>
+                <Text style={styles.title}>{isEdit ? 'Edit Occasion' : '+ New Occasion'}</Text>
+                <IconButton icon="✕" label="Close" onPress={guard.requestClose} color={c.textFaint} style={{ marginRight: -10 }} />
+              </View>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
@@ -126,11 +149,18 @@ export default function AddEventSheet({ visible, onClose, onSuccess, editing }: 
               {/* Title */}
               <View style={styles.field}>
                 <Text style={styles.label}>Title</Text>
-                <TextInput value={title} onChangeText={setTitle} placeholder="e.g. Amma's Birthday" placeholderTextColor={c.textFaint} style={styles.input} maxLength={100} />
+                <TextInput
+                  value={title} onChangeText={setTitle} placeholder="e.g. Amma's Birthday" placeholderTextColor={c.textFaint}
+                  style={[styles.input, tried && !!titleError && styles.inputError]} maxLength={100}
+                  returnKeyType={isSelf ? 'done' : 'next'} submitBehavior={isSelf ? 'blurAndSubmit' : 'submit'}
+                  onSubmitEditing={() => { if (!isSelf) personRef.current?.focus(); }}
+                />
+                {tried && !!titleError && <Text style={styles.errorHint}>{titleError}</Text>}
               </View>
 
               {/* Date */}
-              <DatePickerField label="Date" value={date} onChange={setDate} placeholder="Tap to pick the date" style={{ marginBottom: 14 }} />
+              <DatePickerField label="Date" value={date} onChange={setDate} placeholder="Tap to pick the date" style={{ marginBottom: tried && dateError ? 4 : 14 }} />
+              {tried && !!dateError && <Text style={[styles.errorHint, { marginTop: 0, marginBottom: 14 }]}>{dateError}</Text>}
 
               {/* Whose */}
               <View style={styles.field}>
@@ -150,7 +180,7 @@ export default function AddEventSheet({ visible, onClose, onSuccess, editing }: 
               {!isSelf && (
                 <View style={styles.field}>
                   <Text style={styles.label}>Person <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
-                  <TextInput value={personName} onChangeText={setPersonName} placeholder="e.g. Brother, Mom, Best friend" placeholderTextColor={c.textFaint} style={styles.input} maxLength={100} />
+                  <TextInput ref={personRef} value={personName} onChangeText={setPersonName} placeholder="e.g. Brother, Mom, Best friend" placeholderTextColor={c.textFaint} style={styles.input} maxLength={100} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => noteRef.current?.focus()} />
                 </View>
               )}
 
@@ -169,16 +199,17 @@ export default function AddEventSheet({ visible, onClose, onSuccess, editing }: 
               {/* Note */}
               <View style={styles.field}>
                 <Text style={styles.label}>Note <Text style={{ color: c.textFaint }}>(optional)</Text></Text>
-                <TextInput value={note} onChangeText={setNote} placeholder="e.g. gift idea, restaurant" placeholderTextColor={c.textFaint} style={styles.input} maxLength={300} />
+                <TextInput ref={noteRef} value={note} onChangeText={setNote} placeholder="e.g. gift idea, restaurant" placeholderTextColor={c.textFaint} style={styles.input} maxLength={300} returnKeyType="done" />
               </View>
 
-              <TouchableOpacity style={[styles.submitBtn, loading && { opacity: 0.6 }]} onPress={handleSubmit} disabled={loading}>
+              <TouchableOpacity style={[styles.submitBtn, (loading || !!titleError || !!dateError) && { opacity: 0.5 }]} onPress={handleSubmit} disabled={loading}>
                 {loading ? <ActivityIndicator color={c.onColor} /> : <Text style={styles.submitText}>{isEdit ? 'Save Changes' : 'Add Occasion'}</Text>}
               </TouchableOpacity>
             </ScrollView>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
+      {guard.discardAlert}
 
       <AppAlert visible={alertInfo !== null} title={alertInfo?.title ?? ''} message={alertInfo?.message ?? ''} onClose={() => setAlertInfo(null)} />
     </>
@@ -192,10 +223,11 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   handle: { width: 40, height: 4, backgroundColor: c.inputBorder, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   title: { fontSize: 18, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
 
   field: { marginBottom: 14 },
   label: { fontSize: 12, fontWeight: '500', color: c.textMuted, marginBottom: 6 },
+  inputError: { borderColor: c.danger },
+  errorHint: { fontSize: 12, color: c.danger, marginTop: 5, marginLeft: 2 },
   input: { borderWidth: 1, borderColor: c.inputBorder, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: c.text, backgroundColor: c.inputBg },
 
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 99, borderWidth: 1, borderColor: c.inputBorder, backgroundColor: c.card },

@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { apiFetch } from '@/lib/api';
@@ -18,6 +19,12 @@ import AppAlert from '@/components/AppAlert';
 import TransactionPickerSheet, { type PickerTx } from '@/components/TransactionPickerSheet';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { useToast } from '@/context/ToastContext';
+import { hError, hSuccess } from '@/lib/haptics';
+import { useUndoDelete } from '@/hooks/useUndoDelete';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -101,6 +108,7 @@ export default function SavingsScreen() {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const [sheetMode, setSheetMode] = useState<'platform' | 'saving' | null>(null);
   const [editingSaving, setEditingSaving] = useState<Saving | null>(null);
@@ -108,6 +116,8 @@ export default function SavingsScreen() {
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [contributingGoal, setContributingGoal] = useState<Goal | null>(null);
   const [sipPickerSaving, setSipPickerSaving] = useState<Saving | null>(null);
+  // Investments whose contribution is being recorded — blocks a double tap.
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [alertData, setAlertData] = useState<{
     title: string; message: string;
     confirmLabel?: string; confirmDestructive?: boolean;
@@ -131,22 +141,28 @@ export default function SavingsScreen() {
   function openEditGoal(g: Goal) { setEditingGoal(g); setGoalSheetOpen(true); }
   function closeGoalSheet() { setGoalSheetOpen(false); setEditingGoal(null); }
 
+  // Goals and investments delete with Undo (sent to the server when the Undo
+  // window closes). A platform delete cascades to all its investments, so that
+  // one keeps a confirm dialog.
+  const goalDelete = useUndoDelete<Goal>({
+    describe: g => g.name,
+    commit: async g => {
+      const token = await getToken();
+      await apiFetch(`/goals/${g.id}`, token!, { method: 'DELETE' });
+      invalidate();
+    },
+  });
+  const savingDelete = useUndoDelete<Saving>({
+    describe: s => s.name,
+    commit: async s => {
+      const token = await getToken();
+      await apiFetch(`/savings/${s.id}`, token!, { method: 'DELETE' });
+      invalidate();
+    },
+  });
+
   function deleteGoal(g: Goal) {
-    setAlertData({
-      title: 'Delete Goal',
-      message: `Delete "${g.name}"? This cannot be undone.`,
-      confirmLabel: 'Delete',
-      confirmDestructive: true,
-      onConfirm: async () => {
-        try {
-          const token = await getToken();
-          await apiFetch(`/goals/${g.id}`, token!, { method: 'DELETE' });
-          invalidate();
-        } catch {
-          setAlertData({ title: 'Error', message: 'Failed to delete goal.' });
-        }
-      },
-    });
+    goalDelete.remove(g);
   }
 
   // Map the list row into the shape the edit form needs (platform → platformId).
@@ -200,7 +216,9 @@ export default function SavingsScreen() {
     staleTime: 2 * 60 * 1000,
   });
 
-  const isRefreshing = summaryQuery.isFetching || savingsQuery.isFetching || platformsQuery.isFetching || goalsQuery.isFetching;
+  const queries = [summaryQuery, platformsQuery, savingsQuery, goalsQuery];
+  const isFirstLoad = queries.some(q => q.isLoading);
+  const isRefreshing = !isFirstLoad && queries.some(q => q.isRefetching);
 
   function handleRefresh() {
     summaryQuery.refetch();
@@ -209,28 +227,16 @@ export default function SavingsScreen() {
     goalsQuery.refetch();
   }
 
-  function deleteSaving(id: string, name: string) {
-    setAlertData({
-      title: 'Delete Investment',
-      message: `Delete "${name}"? This cannot be undone.`,
-      confirmLabel: 'Delete',
-      confirmDestructive: true,
-      onConfirm: async () => {
-        try {
-          const token = await getToken();
-          await apiFetch(`/savings/${id}`, token!, { method: 'DELETE' });
-          invalidate();
-        } catch {
-          setAlertData({ title: 'Error', message: 'Failed to delete investment.' });
-        }
-      },
-    });
+  function deleteSaving(s: Saving) {
+    savingDelete.remove(s);
   }
 
   // POST a contribution, optionally linking a bank transaction (reclassified to
   // INVESTMENT server-side). Shows what happened so the user knows it wasn't
   // double-counted as an expense.
   async function doContribute(s: Saving, transactionId?: string | null) {
+    if (busyIds.has(s.id)) return;
+    setBusyIds(b => new Set(b).add(s.id));
     try {
       const token = await getToken();
       const res = await apiFetch<{ linkResult?: { transactionId: string | null; reclassified: boolean } }>(
@@ -239,21 +245,22 @@ export default function SavingsScreen() {
       );
       invalidate();
       const linked = res.linkResult?.reclassified;
-      setAlertData({
-        title: linked ? 'Linked ✅' : 'Added ✅',
-        message: linked
-          ? `Added ${formatINR(s.sipAmount!)} to "${s.name}" and matched your bank debit — counted as an investment, not an expense.`
-          : `Added ${formatINR(s.sipAmount!)} to "${s.name}".`,
-      });
+      hSuccess();
+      toast.show(linked
+        ? `Added ${formatINR(s.sipAmount!)} to ${s.name} · matched your bank debit (counted as investment, not expense)`
+        : `Added ${formatINR(s.sipAmount!)} to ${s.name}`, { duration: 3500 });
     } catch (err: any) {
+      hError();
       setAlertData({ title: 'Could not add contribution', message: err?.message ?? 'Please try again.' });
+    } finally {
+      setBusyIds(b => { const n = new Set(b); n.delete(s.id); return n; });
     }
   }
 
   // Opens the transaction picker so the user links this SIP/deposit to its bank
   // debit (reclassified to INVESTMENT) — or skips to just record the top-up.
   function contributeSip(s: Saving) {
-    if (!s.sipAmount) return;
+    if (!s.sipAmount || busyIds.has(s.id)) return;
     setSipPickerSaving(s);
   }
 
@@ -277,8 +284,8 @@ export default function SavingsScreen() {
 
   const sum = summaryQuery.data;
   const platforms = platformsQuery.data ?? [];
-  const savings = savingsQuery.data ?? [];
-  const goals = goalsQuery.data ?? [];
+  const savings = (savingsQuery.data ?? []).filter(s => !savingDelete.hidden.has(s.id));
+  const goals = (goalsQuery.data ?? []).filter(g => !goalDelete.hidden.has(g.id));
   const isGain = (sum?.totalGainLoss ?? 0) >= 0;
 
   return (
@@ -309,7 +316,12 @@ export default function SavingsScreen() {
           goalId={contributingGoal.id}
           goalName={contributingGoal.name}
           onClose={() => setContributingGoal(null)}
-          onSuccess={() => { invalidate(); setContributingGoal(null); }}
+          onSuccess={() => {
+            hSuccess();
+            toast.show(`Added money to ${contributingGoal.name}`);
+            invalidate();
+            setContributingGoal(null);
+          }}
         />
       )}
 
@@ -332,10 +344,15 @@ export default function SavingsScreen() {
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />}
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor={c.textMuted} />}
       >
+        {isFirstLoad ? <SkeletonList count={4} /> : (<>
         {/* ── Portfolio Summary ───────────────────────────────────────── */}
-        {sum && sum.count > 0 && (
+        {summaryQuery.isError && !sum ? (
+          <View style={styles.emptyCard}>
+            <ErrorState compact what="your portfolio summary" onRetry={() => summaryQuery.refetch()} />
+          </View>
+        ) : sum && sum.count > 0 && (
           <View style={styles.summaryRow}>
             <View style={[styles.summaryCard, { backgroundColor: c.primary }]}>
               <Text style={styles.summaryLabel}>Invested</Text>
@@ -365,7 +382,11 @@ export default function SavingsScreen() {
           </TouchableOpacity>
         </View>
 
-        {platforms.length === 0 ? (
+        {platformsQuery.isError && !platformsQuery.data ? (
+          <View style={styles.emptyCard}>
+            <ErrorState compact what="your platforms" onRetry={() => platformsQuery.refetch()} />
+          </View>
+        ) : platforms.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>No platforms yet.</Text>
             <Text style={styles.emptyHint}>Add one to track your in-app wallet balance.</Text>
@@ -375,9 +396,7 @@ export default function SavingsScreen() {
             <View key={p.id} style={styles.platformCard}>
               <View style={styles.platformHeader}>
                 <Text style={styles.platformName}>{p.name}</Text>
-                <TouchableOpacity onPress={() => deletePlatform(p.id, p.name)}>
-                  <Text style={styles.deleteIcon}>🗑️</Text>
-                </TouchableOpacity>
+                <IconButton icon="🗑️" label={`Delete platform ${p.name}`} size={16} style={styles.iconBtn} onPress={() => deletePlatform(p.id, p.name)} />
               </View>
               {p.note ? <Text style={styles.platformNote}>{p.note}</Text> : null}
               <View style={styles.platformRow}>
@@ -406,7 +425,11 @@ export default function SavingsScreen() {
           </TouchableOpacity>
         </View>
 
-        {savings.length === 0 ? (
+        {savingsQuery.isError && !savingsQuery.data ? (
+          <View style={styles.emptyCard}>
+            <ErrorState compact what="your investments" onRetry={() => savingsQuery.refetch()} />
+          </View>
+        ) : savings.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>No investments yet.</Text>
             <Text style={styles.emptyHint}>Tap "+ Add" to start tracking.</Text>
@@ -439,13 +462,19 @@ export default function SavingsScreen() {
                   </Text>
                   <View style={styles.savingActions}>
                     {s.sipAmount ? (
-                      <TouchableOpacity style={styles.sipBtn} onPress={() => contributeSip(s)}>
-                        <Text style={styles.sipBtnText}>+ {formatINR(s.sipAmount)}/mo</Text>
+                      <TouchableOpacity
+                        style={[styles.sipBtn, busyIds.has(s.id) && { opacity: 0.6 }]}
+                        onPress={() => contributeSip(s)}
+                        disabled={busyIds.has(s.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={busyIds.has(s.id) ? `Adding to ${s.name}` : `Add ${formatINR(s.sipAmount)} contribution to ${s.name}`}
+                      >
+                        {busyIds.has(s.id)
+                          ? <ActivityIndicator size="small" color={c.onColor} />
+                          : <Text style={styles.sipBtnText}>+ {formatINR(s.sipAmount)}/mo</Text>}
                       </TouchableOpacity>
                     ) : null}
-                    <TouchableOpacity onPress={() => deleteSaving(s.id, s.name)}>
-                      <Text style={styles.deleteIcon}>🗑️</Text>
-                    </TouchableOpacity>
+                    <IconButton icon="🗑️" label={`Delete ${s.name}`} size={16} style={styles.iconBtn} onPress={() => deleteSaving(s)} />
                   </View>
                 </View>
               </TouchableOpacity>
@@ -461,7 +490,11 @@ export default function SavingsScreen() {
           </TouchableOpacity>
         </View>
 
-        {goals.length === 0 ? (
+        {goalsQuery.isError && !goalsQuery.data ? (
+          <View style={styles.emptyCard}>
+            <ErrorState compact what="your goals" onRetry={() => goalsQuery.refetch()} />
+          </View>
+        ) : goals.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>No goals yet.</Text>
             <Text style={styles.emptyHint}>Set a target like an emergency fund or a trip.</Text>
@@ -496,9 +529,7 @@ export default function SavingsScreen() {
                   <TouchableOpacity style={styles.sipBtn} onPress={() => setContributingGoal(g)}>
                     <Text style={styles.sipBtnText}>+ Add money</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={() => deleteGoal(g)}>
-                    <Text style={styles.deleteIcon}>🗑️</Text>
-                  </TouchableOpacity>
+                  <IconButton icon="🗑️" label={`Delete goal ${g.name}`} size={16} style={styles.iconBtn} onPress={() => deleteGoal(g)} />
                 </View>
               </View>
             </TouchableOpacity>
@@ -506,6 +537,7 @@ export default function SavingsScreen() {
         )}
 
         <View style={{ height: 24 }} />
+        </>)}
       </ScrollView>
       <AppAlert
         visible={!!alertData}
@@ -527,9 +559,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
 
   summaryRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
   summaryCard: { flex: 1, borderRadius: 14, padding: 12, gap: 2, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
-  summaryLabel: { fontSize: 10, color: 'rgba(255,255,255,0.75)', fontWeight: '600' },
+  summaryLabel: { fontSize: 11, color: c.onColor, opacity: 0.8, fontWeight: '600' },
   summaryValue: { fontSize: 14, fontWeight: '700', color: c.onColor },
-  summaryPct: { fontSize: 10, color: 'rgba(255,255,255,0.8)' },
+  summaryPct: { fontSize: 11, color: c.onColor, opacity: 0.85 },
 
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: c.text },
@@ -574,11 +606,11 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   savingGainLoss: { fontSize: 11, fontWeight: '600', marginTop: 1 },
   savingFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.cardBorder },
   savingDetail: { fontSize: 11, color: c.textFaint, flex: 1 },
-  savingActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  sipBtn: { backgroundColor: c.primary, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 5 },
+  savingActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  sipBtn: { backgroundColor: c.primary, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 5, minHeight: 30, justifyContent: 'center' },
   sipBtnText: { color: c.onColor, fontSize: 12, fontWeight: '700' },
 
-  deleteIcon: { fontSize: 16 },
+  iconBtn: { marginVertical: -8, marginRight: -8 },
   positive: { color: c.success },
   negative: { color: c.danger },
 });

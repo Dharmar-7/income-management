@@ -22,11 +22,15 @@ import Celebration from '@/components/Celebration';
 import { useTheme } from '@/context/ThemeContext';
 import { useEmergencyMode } from '@/lib/useEmergencyMode';
 import type { Theme } from '@/lib/theme';
+import ErrorState from '@/components/ErrorState';
+import { Skeleton } from '@/components/Skeleton';
+import { openTransactions, monthPeriod } from '@/lib/txLink';
+import { hSelect } from '@/lib/haptics';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CategoryData {
-  category: { name: string; icon: string };
+  category: { id?: string; name: string; icon: string }; // no id for the "Other" fallback
   total: number;
 }
 
@@ -40,7 +44,7 @@ interface MonthData {
 interface BudgetWithProgress {
   id: string;
   amount: number;
-  category: { name: string; icon: string };
+  category: { id?: string; name: string; icon: string };
   spent: number;
   remaining: number;
   percentUsed: number;
@@ -136,8 +140,17 @@ export default function DashboardScreen() {
 
   const d = dashQuery.data;
   const isLoading = dashQuery.isLoading;
-  const isRefreshing = dashQuery.isFetching;
+  const isRefreshing = dashQuery.isRefetching && !isLoading;
+  // A failed load must never look like "you have nothing" / ₹0.
+  const loadFailed = dashQuery.isError && !d;
   const cashBalance = d?.cash.balance ?? 0;
+
+  // Tap-through to the transactions behind a number (this dashboard's month).
+  function openMonthTx(params: { categoryId?: string; type?: 'DEBIT' | 'CREDIT' }) {
+    if (!d?.summary) return;
+    hSelect();
+    openTransactions({ ...params, ...monthPeriod(d.summary.year, d.summary.month) });
+  }
 
   function handleRefresh() {
     dashQuery.refetch();
@@ -203,13 +216,25 @@ export default function DashboardScreen() {
         {/* Summary cards */}
         {isLoading ? (
           <View style={styles.skeletonRow}>
-            {[1, 2, 3].map(i => <View key={i} style={styles.skeleton} />)}
+            {[1, 2, 3].map(i => <Skeleton key={i} width="auto" height={72} radius={16} style={{ flex: 1 }} />)}
+          </View>
+        ) : loadFailed ? (
+          <View style={styles.card}>
+            <ErrorState compact what="this month’s summary" onRetry={handleRefresh} />
           </View>
         ) : d?.summary ? (
           <>
             <View style={styles.cardsRow}>
-              <SummaryCard label="Income"   value={formatINR(d.summary.totalIncome)}   color={c.onColor} bg="#10b981" />
-              <SummaryCard label="Expenses" value={formatINR(d.summary.totalExpenses)} color={c.onColor} bg="#f43f5e" />
+              <SummaryCard
+                label="Income" value={formatINR(d.summary.totalIncome)} color={c.onColor} bg={c.successDeep}
+                onPress={() => openMonthTx({ type: 'CREDIT' })}
+                a11y={`Income ${formatINR(d.summary.totalIncome)}. See this month’s income transactions`}
+              />
+              <SummaryCard
+                label="Expenses" value={formatINR(d.summary.totalExpenses)} color={c.onColor} bg={c.danger}
+                onPress={() => openMonthTx({ type: 'DEBIT' })}
+                a11y={`Expenses ${formatINR(d.summary.totalExpenses)}. See this month’s expense transactions`}
+              />
               <SummaryCard
                 label="Savings"
                 value={formatINR(d.summary.netSavings)}
@@ -244,8 +269,9 @@ export default function DashboardScreen() {
             <View>
               <Text style={styles.cashLabel}>💵 Cash in Hand</Text>
               <Text style={styles.cashBalance}>
-                {isLoading ? '…' : formatINR(cashBalance)}
+                {isLoading ? '…' : loadFailed ? '—' : formatINR(cashBalance)}
               </Text>
+              {loadFailed && <Text style={styles.cashSub}>Couldn’t load · pull down to retry</Text>}
               {d?.cash && (
                 <Text style={styles.cashSub}>
                   ↑ {formatINR(d.cash.totalIn)}  ↓ {formatINR(d.cash.totalOut)}
@@ -267,11 +293,22 @@ export default function DashboardScreen() {
         <Text style={styles.sectionTitle}>Budget This Month</Text>
         {isLoading ? (
           <View style={styles.card}>
-            {[1, 2].map(i => <View key={i} style={[styles.skeleton, { marginBottom: 12 }]} />)}
+            {[1, 2].map(i => <Skeleton key={i} height={28} radius={8} />)}
+          </View>
+        ) : loadFailed ? (
+          <View style={styles.card}>
+            <ErrorState compact what="your budgets" onRetry={handleRefresh} />
           </View>
         ) : !d?.budgets?.data?.length ? (
           <View style={styles.card}>
-            <Text style={styles.emptyText}>No budgets set. Open the Budgets tab to add one.</Text>
+            <Text style={styles.emptyText}>No budgets set for this month.</Text>
+            <TouchableOpacity
+              style={styles.emptyBtn}
+              onPress={() => { hSelect(); router.push('/(tabs)/budgets'); }}
+              accessibilityRole="button"
+            >
+              <Text style={styles.emptyBtnText}>Set a budget ›</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.card}>
@@ -280,17 +317,25 @@ export default function DashboardScreen() {
               const isWarning = budget.percentUsed >= 80 && !isOver;
               const barColor  = isOver ? c.danger : isWarning ? c.warning : c.success;
               return (
-                <View key={budget.id} style={styles.budgetRow}>
+                <TouchableOpacity
+                  key={budget.id}
+                  style={styles.budgetRow}
+                  activeOpacity={0.6}
+                  disabled={!budget.category.id}
+                  onPress={() => openMonthTx({ categoryId: budget.category.id, type: 'DEBIT' })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${budget.category.name}: ${formatINR(budget.spent)} of ${formatINR(budget.amount)}. See transactions`}
+                >
                   <View style={styles.budgetHeader}>
                     <Text style={styles.budgetName}>{budget.category.icon} {budget.category.name}</Text>
                     <Text style={[styles.budgetAmount, isOver && styles.overBudget]}>
-                      {formatINR(budget.spent)} / {formatINR(budget.amount)}
+                      {formatINR(budget.spent)} / {formatINR(budget.amount)} ›
                     </Text>
                   </View>
                   <View style={styles.progressTrack}>
-                    <View style={[styles.progressBar, { width: `${budget.percentUsed}%`, backgroundColor: barColor }]} />
+                    <View style={[styles.progressBar, { width: `${Math.min(budget.percentUsed, 100)}%`, backgroundColor: barColor }]} />
                   </View>
-                </View>
+                </TouchableOpacity>
               );
             })}
           </View>
@@ -300,7 +345,11 @@ export default function DashboardScreen() {
         <Text style={styles.sectionTitle}>Spending by Category</Text>
         {isLoading ? (
           <View style={styles.card}>
-            {[1, 2, 3].map(i => <View key={i} style={[styles.skeleton, { height: 20, marginBottom: 8 }]} />)}
+            {[1, 2, 3].map(i => <Skeleton key={i} height={20} radius={6} />)}
+          </View>
+        ) : loadFailed ? (
+          <View style={styles.card}>
+            <ErrorState compact what="your spending" onRetry={handleRefresh} />
           </View>
         ) : !d?.categories || d.categories.length === 0 ? (
           <View style={styles.card}>
@@ -326,11 +375,20 @@ export default function DashboardScreen() {
               })}
             </View>
             {d.categories.slice(0, 8).map((cat, i) => (
-              <View key={i} style={styles.legendRow}>
+              <TouchableOpacity
+                key={i}
+                style={styles.legendRow}
+                activeOpacity={0.6}
+                disabled={!cat.category.id}
+                onPress={() => openMonthTx({ categoryId: cat.category.id, type: 'DEBIT' })}
+                accessibilityRole="button"
+                accessibilityLabel={`${cat.category.name} ${formatINR(cat.total)}. See transactions`}
+              >
                 <View style={[styles.legendDot, { backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }]} />
                 <Text style={styles.legendLabel}>{cat.category.icon} {cat.category.name}</Text>
                 <Text style={styles.legendValue}>{formatINR(cat.total)}</Text>
-              </View>
+                {cat.category.id ? <Text style={styles.legendChevron}>›</Text> : null}
+              </TouchableOpacity>
             ))}
           </View>
         )}
@@ -390,7 +448,7 @@ export default function DashboardScreen() {
         <Text style={styles.sectionTitle}>Monthly Trend</Text>
         {isLoading ? (
           <View style={styles.card}>
-            <View style={[styles.skeleton, { height: 100 }]} />
+            <Skeleton height={100} radius={12} />
           </View>
         ) : d?.monthly && d.monthly.length > 0 ? (
           <View style={styles.card}>
@@ -459,14 +517,23 @@ export default function DashboardScreen() {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function SummaryCard({ label, value, color, bg }: { label: string; value: string; color: string; bg: string }) {
+function SummaryCard({ label, value, color, bg, onPress, a11y }: {
+  label: string; value: string; color: string; bg: string; onPress?: () => void; a11y?: string;
+}) {
   const { theme: c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   return (
-    <View style={[styles.summaryCard, { backgroundColor: bg }]}>
-      <Text style={styles.cardLabel}>{label}</Text>
+    <TouchableOpacity
+      style={[styles.summaryCard, { backgroundColor: bg }]}
+      onPress={onPress}
+      disabled={!onPress}
+      activeOpacity={0.8}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={a11y}
+    >
+      <Text style={styles.cardLabel}>{label}{onPress ? ' ›' : ''}</Text>
       <Text style={[styles.cardValue, { color }]}>{value}</Text>
-    </View>
+    </TouchableOpacity>
   );
 }
 
@@ -530,16 +597,17 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   barAmount: { fontSize: 12, fontWeight: '600', color: c.text, width: 50, textAlign: 'right' },
 
   stackedBar: { height: 16, borderRadius: 8, overflow: 'hidden', flexDirection: 'row' },
-  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendLabel: { flex: 1, fontSize: 13, color: c.text },
   legendValue: { fontSize: 13, fontWeight: '600', color: c.text },
+  legendChevron: { fontSize: 16, color: c.textFaint, marginLeft: -2 },
 
   monthlyChart: { flexDirection: 'row', alignItems: 'flex-end', height: 100, gap: 4 },
   monthColumn: { flex: 1, alignItems: 'center' },
   barContainer: { width: '100%', height: 80, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 2 },
   monthBar: { width: '40%', borderTopLeftRadius: 3, borderTopRightRadius: 3 },
-  monthLabel: { fontSize: 10, color: c.textFaint, marginTop: 4 },
+  monthLabel: { fontSize: 11, color: c.textFaint, marginTop: 4 },
   chartLegend: { flexDirection: 'row', gap: 16, marginTop: 8, justifyContent: 'center' },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendSmall: { fontSize: 11, color: c.textMuted },
@@ -562,8 +630,9 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   reportsBtnArrow: { fontSize: 22, color: c.textFaint },
 
   emptyText: { fontSize: 13, color: c.textFaint, textAlign: 'center', paddingVertical: 8 },
+  emptyBtn: { alignSelf: 'center', backgroundColor: c.primary, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, minHeight: 40, justifyContent: 'center' },
+  emptyBtnText: { color: c.onColor, fontSize: 14, fontWeight: '700' },
   skeletonRow: { flexDirection: 'row', gap: 8 },
-  skeleton: { flex: 1, height: 72, backgroundColor: c.track, borderRadius: 16 },
 
   streakSub: { fontSize: 12, color: c.textFaint, marginTop: 2 },
   badge: {
@@ -572,7 +641,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   },
   badgeLocked: { opacity: 0.45 },
   badgeIcon: { fontSize: 22 },
-  badgeLabel: { fontSize: 10, color: c.textMuted, fontWeight: '600', textAlign: 'center' },
+  badgeLabel: { fontSize: 11, color: c.textMuted, fontWeight: '600', textAlign: 'center' },
 
   netWorthCard: {
     borderRadius: 16, padding: 18,

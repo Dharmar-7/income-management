@@ -19,6 +19,11 @@ import AppAlert from '@/components/AppAlert';
 import DatePickerField from '@/components/DatePickerField';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonCard } from '@/components/Skeleton';
+import { openTransactions, monthPeriod } from '@/lib/txLink';
+import { hSelect } from '@/lib/haptics';
 
 interface BudgetWithProgress {
   id: string;
@@ -166,9 +171,7 @@ function BudgetSheet({
           <View style={sheet.handle} />
           <View style={sheet.header}>
             <Text style={sheet.title}>{isEditing ? 'Edit Budget' : '+ Set Monthly Budget'}</Text>
-            <TouchableOpacity onPress={busy ? undefined : onClose}>
-              <Text style={sheet.closeBtn}>✕</Text>
-            </TouchableOpacity>
+            <IconButton icon="✕" label="Close" color={c.textFaint} disabled={busy} onPress={onClose} />
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -297,7 +300,7 @@ export default function BudgetsScreen() {
   function openAdd() { setEditingBudget(null); setSheetOpen(true); }
   function openEdit(b: BudgetWithProgress) { setEditingBudget(b); setSheetOpen(true); }
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ['budget-progress'],
     queryFn: async () => {
       const token = await getToken();
@@ -335,7 +338,7 @@ export default function BudgetsScreen() {
 
       <ScrollView
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refetch} />}
+        refreshControl={<RefreshControl refreshing={isRefetching && !isLoading} onRefresh={refetch} tintColor={c.textMuted} />}
       >
         {/* Month header */}
         {data && (
@@ -352,7 +355,9 @@ export default function BudgetsScreen() {
         )}
 
         {isLoading ? (
-          [1, 2, 3].map(i => <View key={i} style={styles.skeleton} />)
+          [1, 2, 3].map(i => <SkeletonCard key={i} />)
+        ) : isError && !data ? (
+          <ErrorState what="your budgets" onRetry={refetch} />
         ) : !data || data.data.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>📊</Text>
@@ -410,6 +415,24 @@ export default function BudgetsScreen() {
                     {Math.round(budget.percentUsed)}%
                   </Text>
                 </View>
+
+                {/* Secondary action: the spending behind this budget. The card tap still edits. */}
+                <TouchableOpacity
+                  style={styles.seeTx}
+                  onPress={() => {
+                    hSelect();
+                    openTransactions({
+                      categoryId: budget.category.id,
+                      type: 'DEBIT',
+                      ...monthPeriod(budget.year, budget.month),
+                    });
+                  }}
+                  hitSlop={6}
+                  accessibilityRole="link"
+                  accessibilityLabel={`See ${budget.category.name} transactions for ${MONTHS[budget.month]} ${budget.year}`}
+                >
+                  <Text style={styles.seeTxText}>See transactions ›</Text>
+                </TouchableOpacity>
               </TouchableOpacity>
             );
           })
@@ -417,7 +440,7 @@ export default function BudgetsScreen() {
       </ScrollView>
 
       {/* FAB */}
-      <TouchableOpacity style={styles.fab} onPress={openAdd}>
+      <TouchableOpacity style={styles.fab} onPress={openAdd} accessibilityRole="button" accessibilityLabel="Add budget">
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
     </SafeAreaView>
@@ -428,7 +451,7 @@ export default function BudgetsScreen() {
 
 const makeStyles = (c: Theme) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.bg },
-  content: { padding: 16, gap: 10, paddingBottom: 100 },
+  content: { padding: 16, gap: 10, paddingBottom: 88 },
   monthBadge: {
     backgroundColor: c.contrast,
     borderRadius: 12,
@@ -464,11 +487,8 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   bar: { height: '100%', borderRadius: 99 },
   cardFooter: { flexDirection: 'row', justifyContent: 'space-between' },
   footerText: { fontSize: 12, color: c.textFaint },
-  skeleton: {
-    height: 100,
-    backgroundColor: c.track,
-    borderRadius: 16,
-  },
+  seeTx: { alignSelf: 'flex-start', paddingVertical: 6, marginTop: -2, minHeight: 32, justifyContent: 'center' },
+  seeTxText: { fontSize: 13, fontWeight: '700', color: c.primary },
   emptyCard: {
     backgroundColor: c.card,
     borderRadius: 16,
@@ -487,7 +507,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
     lineHeight: 20,
   },
   fab: {
-    position: 'absolute', bottom: 104, right: 20,
+    position: 'absolute', bottom: 20, right: 20,
     width: 52, height: 52, borderRadius: 26,
     backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center',
     shadowColor: c.primary, shadowOffset: { width: 0, height: 4 },
@@ -508,7 +528,6 @@ const makeSheet = (c: Theme) => StyleSheet.create({
   handle: { width: 40, height: 4, backgroundColor: c.inputBorder, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   title: { fontSize: 17, fontWeight: '700', color: c.text },
-  closeBtn: { fontSize: 18, color: c.textFaint, padding: 4 },
   label: { fontSize: 12, fontWeight: '500', color: c.textMuted, marginBottom: 8 },
   input: {
     borderWidth: 1, borderColor: c.inputBorder, borderRadius: 12,
@@ -516,7 +535,7 @@ const makeSheet = (c: Theme) => StyleSheet.create({
     fontSize: 14, color: c.text, marginBottom: 16,
   },
   inputLocked: { backgroundColor: c.chipBg, color: c.textMuted },
-  hint: { fontSize: 11, color: c.textFaint, marginTop: 6 },
+  hint: { fontSize: 12, color: c.textFaint, marginTop: 6 },
   chip: {
     paddingHorizontal: 12, paddingVertical: 8, borderRadius: 99,
     borderWidth: 1, borderColor: c.chipBorder, backgroundColor: c.chipBg,

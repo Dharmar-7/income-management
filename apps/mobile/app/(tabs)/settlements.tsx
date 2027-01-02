@@ -13,6 +13,11 @@ import AppAlert from '@/components/AppAlert';
 import { useTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import type { Theme } from '@/lib/theme';
+import { hError, hSuccess } from '@/lib/haptics';
+import { useUndoDelete } from '@/hooks/useUndoDelete';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -81,7 +86,7 @@ export default function SettlementsScreen() {
     onConfirm?: () => void;
   } | null>(null);
 
-  const { data, isLoading, refetch } = useQuery<SettlementItem[]>({
+  const { data, isLoading, isError, isRefetching, refetch } = useQuery<SettlementItem[]>({
     queryKey: ['settlements'],
     queryFn: async () => {
       const token = await getToken();
@@ -89,7 +94,19 @@ export default function SettlementsScreen() {
     },
   });
 
-  const all = data ?? [];
+  // Deleting a whole tab is delayed behind an Undo toast (nothing is sent to
+  // the server until the Undo window closes, so linked transactions only get
+  // their normal type back once it's really deleted).
+  const { hidden, remove } = useUndoDelete<SettlementItem>({
+    describe: x => `tab with ${x.personName}`,
+    commit: async item => {
+      const token = await getToken();
+      await apiFetch(`/settlements/${item.id}`, token!, { method: 'DELETE' });
+      invalidateAll();
+    },
+  });
+
+  const all = (data ?? []).filter(x => !hidden.has(x.id));
   const pending = all.filter(x => x.status === 'PENDING');
   const history = all.filter(x => x.status !== 'PENDING');
 
@@ -110,6 +127,7 @@ export default function SettlementsScreen() {
       invalidateAll();
       onDone(result);
     } catch (e) {
+      hError();
       toast.show(e instanceof Error && e.message ? `${failed}: ${e.message}` : failed, { type: 'error' });
     }
   }
@@ -145,21 +163,12 @@ export default function SettlementsScreen() {
   }
 
   function handleDeleteTab(item: SettlementItem) {
-    setAlertData({
-      title: 'Delete this tab',
-      message: `Remove the whole settlement with ${item.personName}? Every linked transaction is restored to its normal type and reappears in income/expense.`,
-      icon: '🗑️',
-      confirmLabel: 'Delete',
-      confirmDestructive: true,
-      onConfirm: () => runAction(async () => {
-        const token = await getToken();
-        await apiFetch(`/settlements/${item.id}`, token!, { method: 'DELETE' });
-      }, () => toast.show(`Tab with ${item.personName} deleted`, { type: 'success' }), 'Couldn’t delete the tab'),
-    });
+    remove(item, `Tab with ${item.personName} deleted · its transactions go back to normal`);
   }
 
   // A tab just got fully paid: say so, and offer to jump to History where it went.
   function settledToast(item: Pick<SettlementItem, 'personName' | 'direction'>) {
+    hSuccess();
     toast.show(
       item.direction === 'SENT'
         ? `🎉 ${item.personName} paid you back in full. Tab moved to History.`
@@ -173,6 +182,7 @@ export default function SettlementsScreen() {
     setLegSheet(null);
     invalidateAll();
     if (updated.status === 'SETTLED') { settledToast(updated); return; }
+    hSuccess();
     const left = `${formatINR(updated.outstanding)} ${updated.direction === 'SENT' ? 'still owed to you' : 'still to pay'}`;
     toast.show(kind === 'REPAYMENT' ? `Return recorded · ${left}` : `Added to ${updated.personName}’s tab · ${left}`, { type: 'success' });
   }
@@ -210,20 +220,23 @@ export default function SettlementsScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['left', 'right']}>
       <ScrollView
         contentContainerStyle={s.scroll}
-        refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={c.textMuted} />}
+        refreshControl={<RefreshControl refreshing={isRefetching && !isLoading} onRefresh={refetch} tintColor={c.textMuted} />}
       >
+        {isLoading ? <SkeletonList count={3} /> : isError && !data ? (
+          <ErrorState what="your settlements" onRetry={refetch} />
+        ) : (<>
         {/* Summary strip */}
         {pending.length > 0 && (
           <View style={s.summaryRow}>
-            <View style={[s.summaryCard, { borderColor: '#22c55e', backgroundColor: 'rgba(34,197,94,0.08)' }]}>
+            <View style={[s.summaryCard, { borderColor: c.success, backgroundColor: c.success + '14' }]}>
               <Text style={s.summaryEmoji}>💸</Text>
-              <Text style={[s.summaryLabel, { color: '#22c55e' }]}>Owed to me</Text>
-              <Text style={[s.summaryAmt, { color: '#22c55e' }]}>{formatINR(owedToMe)}</Text>
+              <Text style={[s.summaryLabel, { color: c.success }]}>Owed to me</Text>
+              <Text style={[s.summaryAmt, { color: c.success }]}>{formatINR(owedToMe)}</Text>
             </View>
-            <View style={[s.summaryCard, { borderColor: '#ef4444', backgroundColor: 'rgba(239,68,68,0.08)' }]}>
+            <View style={[s.summaryCard, { borderColor: c.danger, backgroundColor: c.danger + '14' }]}>
               <Text style={s.summaryEmoji}>🤝</Text>
-              <Text style={[s.summaryLabel, { color: '#ef4444' }]}>I owe</Text>
-              <Text style={[s.summaryAmt, { color: '#ef4444' }]}>{formatINR(iOwe)}</Text>
+              <Text style={[s.summaryLabel, { color: c.danger }]}>I owe</Text>
+              <Text style={[s.summaryAmt, { color: c.danger }]}>{formatINR(iOwe)}</Text>
             </View>
           </View>
         )}
@@ -235,7 +248,7 @@ export default function SettlementsScreen() {
             <Text style={s.explainerTitle}>How Settlements work</Text>
             <Text style={s.explainerBody}>
               A tab tracks money that moves between you and a person but isn’t real spending — like lending a friend money.{'\n\n'}
-              Add every transfer (you can add <Text style={{ fontWeight: '700', color: '#6366f1' }}>several</Text>), and record returns as they come — even one return that covers many sends. Every linked transaction is excluded from your income and expense totals.
+              Add every transfer (you can add <Text style={{ fontWeight: '700', color: c.primary }}>several</Text>), and record returns as they come — even one return that covers many sends. Every linked transaction is excluded from your income and expense totals.
             </Text>
           </View>
         )}
@@ -276,10 +289,16 @@ export default function SettlementsScreen() {
             onReopen={() => handleReopen(item)}
           />
         ))}
+        </>)}
       </ScrollView>
 
       {/* FAB */}
-      <TouchableOpacity style={s.fab} onPress={() => setSheetOpen(true)}>
+      <TouchableOpacity
+        style={s.fab}
+        onPress={() => setSheetOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Add settlement tab"
+      >
         <Text style={s.fabText}>＋</Text>
       </TouchableOpacity>
 
@@ -347,7 +366,7 @@ function SettlementCard({
           </View>
         </View>
         <View style={[s.statusBadge, isPending ? s.statusPending : isSettled ? s.statusSettled : s.statusCancelled]}>
-          <Text style={[s.statusText, isPending ? { color: '#f59e0b' } : isSettled ? { color: '#22c55e' } : { color: c.textMuted }]}>
+          <Text style={[s.statusText, isPending ? { color: c.orange } : isSettled ? { color: c.success } : { color: c.textMuted }]}>
             {isPending ? '⏳ Pending' : isSettled ? '✅ Settled' : '✗ Cancelled'}
           </Text>
         </View>
@@ -358,7 +377,7 @@ function SettlementCard({
         {isPending ? (
           <>
             <Text style={s.balanceLabel}>{isSent ? 'Still owed to you' : 'You still owe'}</Text>
-            <Text style={[s.balanceAmt, { color: isSent ? '#22c55e' : '#ef4444' }]}>{formatINR(item.outstanding)}</Text>
+            <Text style={[s.balanceAmt, { color: isSent ? c.success : c.danger }]}>{formatINR(item.outstanding)}</Text>
           </>
         ) : (
           <>
@@ -388,13 +407,19 @@ function SettlementCard({
                 </Text>
                 <Text style={s.entryDate}>{shortDate(e.occurredAt)}{e.transaction ? ' · 🔗 linked' : ''}</Text>
               </View>
-              <Text style={[s.entryAmt, { color: isPrincipal ? c.text : '#22c55e' }]}>
+              <Text style={[s.entryAmt, { color: isPrincipal ? c.text : c.success }]}>
                 {isPrincipal ? '' : '+'}{formatINR(e.amount)}
               </Text>
               {isPending && !legacyRow && (
-                <TouchableOpacity onPress={() => onRemoveEntry(e)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={s.entryRemove}>✕</Text>
-                </TouchableOpacity>
+                <IconButton
+                  icon="✕"
+                  label={`Remove ${label} from this tab`}
+                  size={14}
+                  color={c.danger}
+                  textStyle={{ fontWeight: '700' }}
+                  style={{ minWidth: 36, minHeight: 36, marginVertical: -8 }}
+                  onPress={() => onRemoveEntry(e)}
+                />
               )}
             </View>
           );
@@ -418,9 +443,13 @@ function SettlementCard({
             <TouchableOpacity style={[s.actionBtn, s.settleBtn]} onPress={onSettleFull}>
               <Text style={s.settleBtnText}>✅ Settle in full</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[s.actionBtn, s.removeBtn]} onPress={onDelete}>
-              <Text style={s.removeBtnText}>🗑</Text>
-            </TouchableOpacity>
+            <IconButton
+              icon="🗑"
+              label={`Delete tab with ${item.personName}`}
+              size={14}
+              style={[s.removeBtn, { borderRadius: 8 }]}
+              onPress={onDelete}
+            />
           </View>
         </>
       ) : (
@@ -443,17 +472,17 @@ function SettlementCard({
 
 function makeStyles(c: Theme) {
   return StyleSheet.create({
-    scroll: { padding: 16, gap: 12, paddingBottom: 100 },
+    scroll: { padding: 16, gap: 12, paddingBottom: 88 },
 
     summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 4 },
     summaryCard: { flex: 1, borderRadius: 14, padding: 14, borderWidth: 1.5, alignItems: 'center', gap: 4 },
     summaryEmoji: { fontSize: 22 },
-    summaryLabel: { fontSize: 11, fontWeight: '700' },
+    summaryLabel: { fontSize: 12, fontWeight: '700' },
     summaryAmt: { fontSize: 18, fontWeight: '800' },
 
     explainerCard: {
       backgroundColor: c.card, borderRadius: 16, padding: 20,
-      borderWidth: 1, borderColor: 'rgba(99,102,241,0.25)', alignItems: 'center', gap: 10,
+      borderWidth: 1, borderColor: c.primary + '40', alignItems: 'center', gap: 10,
     },
     explainerIcon: { fontSize: 40 },
     explainerTitle: { color: c.text, fontSize: 17, fontWeight: '800' },
@@ -461,9 +490,9 @@ function makeStyles(c: Theme) {
 
     tabRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
     tabBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center', backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
-    tabBtnActive: { backgroundColor: 'rgba(99,102,241,0.12)', borderColor: '#6366f1' },
+    tabBtnActive: { backgroundColor: c.primary + '1f', borderColor: c.primary },
     tabBtnText: { color: c.textMuted, fontSize: 13, fontWeight: '700' },
-    tabBtnTextActive: { color: '#6366f1' },
+    tabBtnTextActive: { color: c.primary },
 
     emptyWrap: { paddingVertical: 32, alignItems: 'center' },
     emptyText: { color: c.textMuted, fontSize: 14 },
@@ -472,14 +501,14 @@ function makeStyles(c: Theme) {
     cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
     cardLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     dirBadge: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-    dirSent: { backgroundColor: 'rgba(239,68,68,0.12)' },
-    dirReceived: { backgroundColor: 'rgba(34,197,94,0.12)' },
+    dirSent: { backgroundColor: c.danger + '1f' },
+    dirReceived: { backgroundColor: c.success + '1f' },
     dirIcon: { fontSize: 18 },
     cardName: { color: c.text, fontSize: 15, fontWeight: '700' },
     cardDate: { color: c.textMuted, fontSize: 12, marginTop: 2 },
     statusBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-    statusPending: { backgroundColor: 'rgba(245,158,11,0.1)' },
-    statusSettled: { backgroundColor: 'rgba(34,197,94,0.1)' },
+    statusPending: { backgroundColor: c.orange + '1a' },
+    statusSettled: { backgroundColor: c.success + '1a' },
     statusCancelled: { backgroundColor: c.bg },
     statusText: { fontSize: 11, fontWeight: '700' },
 
@@ -496,29 +525,28 @@ function makeStyles(c: Theme) {
     },
     entryIcon: { fontSize: 13 },
     entryLabel: { color: c.text, fontSize: 12.5, fontWeight: '600' },
-    entryDate: { color: c.textMuted, fontSize: 10.5, marginTop: 1 },
+    entryDate: { color: c.textMuted, fontSize: 11, marginTop: 1 },
     entryAmt: { fontSize: 13, fontWeight: '700' },
-    entryRemove: { color: '#ef4444', fontSize: 14, fontWeight: '700', paddingLeft: 4 },
 
     noteText: { color: c.textMuted, fontSize: 12, fontStyle: 'italic' },
 
     cardActions: { flexDirection: 'row', gap: 8 },
     actionBtn: { borderRadius: 8, paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center' },
-    addBtn: { flex: 1, backgroundColor: 'rgba(99,102,241,0.10)', borderWidth: 1, borderColor: 'rgba(99,102,241,0.3)' },
-    addBtnText: { color: '#6366f1', fontSize: 13, fontWeight: '700' },
-    returnBtn: { flex: 1, backgroundColor: 'rgba(34,197,94,0.10)', borderWidth: 1, borderColor: 'rgba(34,197,94,0.3)' },
-    returnBtnText: { color: '#22c55e', fontSize: 13, fontWeight: '700' },
-    settleBtn: { flex: 1, backgroundColor: '#22c55e' },
-    settleBtnText: { color: '#fff', fontSize: 13, fontWeight: '800' },
-    removeBtn: { backgroundColor: 'rgba(239,68,68,0.08)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.25)', paddingHorizontal: 14, alignItems: 'center' },
-    removeBtnText: { fontSize: 14, color: '#ef4444', fontWeight: '700' },
+    addBtn: { flex: 1, backgroundColor: c.primary + '1a', borderWidth: 1, borderColor: c.primary + '4d' },
+    addBtnText: { color: c.primary, fontSize: 13, fontWeight: '700' },
+    returnBtn: { flex: 1, backgroundColor: c.success + '1a', borderWidth: 1, borderColor: c.success + '4d' },
+    returnBtnText: { color: c.success, fontSize: 13, fontWeight: '700' },
+    settleBtn: { flex: 1, backgroundColor: c.successDeep },
+    settleBtnText: { color: c.onColor, fontSize: 13, fontWeight: '800' },
+    removeBtn: { backgroundColor: c.danger + '14', borderWidth: 1, borderColor: c.danger + '40', paddingHorizontal: 14, alignItems: 'center' },
+    removeBtnText: { fontSize: 14, color: c.danger, fontWeight: '700' },
 
     fab: {
-      position: 'absolute', right: 20, bottom: 100,
+      position: 'absolute', right: 20, bottom: 20,
       width: 56, height: 56, borderRadius: 28,
-      backgroundColor: '#6366f1', alignItems: 'center', justifyContent: 'center',
-      elevation: 8, shadowColor: '#6366f1', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.45, shadowRadius: 10,
+      backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center',
+      elevation: 8, shadowColor: c.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.45, shadowRadius: 10,
     },
-    fabText: { color: '#fff', fontSize: 26, lineHeight: 30 },
+    fabText: { color: c.onColor, fontSize: 26, lineHeight: 30 },
   });
 }

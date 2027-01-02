@@ -8,6 +8,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
 import type { Theme } from '@/lib/theme';
 import { habitColor } from '@/lib/habitColors';
+import ErrorState from '@/components/ErrorState';
 import { hLight, hSuccess } from '@/lib/haptics';
 
 // A habit NOT ticked today comes back from the API as null — matching the Habits
@@ -51,7 +52,7 @@ export default function HabitsTodayCard() {
   const dow = new Date().getDay();
   const key = ['habits', today, today];
 
-  const { data: board, isLoading } = useQuery({
+  const { data: board, isLoading, isError, refetch } = useQuery({
     queryKey: key,
     queryFn: async () => {
       const token = await getToken();
@@ -99,6 +100,7 @@ export default function HabitsTodayCard() {
       });
     } catch {
       // the invalidate below restores server truth if the write failed
+      toast.show(`Couldn’t save “${habit.name}” — try again`, { type: 'error' });
     } finally {
       qc.invalidateQueries({ queryKey: ['habits'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] }); // ticks feed the streak
@@ -106,6 +108,15 @@ export default function HabitsTodayCard() {
   }
 
   if (isLoading) return <View style={[styles.card, styles.skeleton]} />;
+
+  // Failed load ≠ "no habits": don't show the set-up nudge.
+  if (isError && !board) {
+    return (
+      <View style={styles.card}>
+        <ErrorState compact what="today’s habits" onRetry={() => refetch()} />
+      </View>
+    );
+  }
 
   // No habits at all → a slim nudge to set some up.
   if (allHabits.length === 0) {

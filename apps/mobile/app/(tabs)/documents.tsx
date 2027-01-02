@@ -13,6 +13,10 @@ import AddDocumentSheet from '@/components/AddDocumentSheet';
 import AppAlert from '@/components/AppAlert';
 import { useTheme } from '@/context/ThemeContext';
 import type { Theme } from '@/lib/theme';
+import { useUndoDelete } from '@/hooks/useUndoDelete';
+import ErrorState from '@/components/ErrorState';
+import IconButton from '@/components/IconButton';
+import { SkeletonList } from '@/components/Skeleton';
 import { downloadName, fileIcon, GENERIC_MIME, fileKindLabel, isPreviewableImage } from '@income/core/fileTypes';
 
 interface DocMeta {
@@ -135,26 +139,22 @@ export default function DocumentsScreen() {
     }
   }
 
+  // Delete with Undo: hidden at once, deleted on the server when the Undo window closes.
+  const { hidden, remove } = useUndoDelete<DocMeta>({
+    describe: d => d.name,
+    commit: async d => {
+      const token = await getToken();
+      await apiFetch(`/documents/${d.id}`, token!, { method: 'DELETE' });
+      FileSystem.deleteAsync(docCachePath(d.id), { idempotent: true }).catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ['documents'] });
+    },
+  });
+
   function deleteDoc(d: DocMeta) {
-    setAlertData({
-      title: 'Delete Document',
-      message: `Delete "${d.name}"? This cannot be undone.`,
-      confirmLabel: 'Delete',
-      confirmDestructive: true,
-      onConfirm: async () => {
-        try {
-          const token = await getToken();
-          await apiFetch(`/documents/${d.id}`, token!, { method: 'DELETE' });
-          FileSystem.deleteAsync(docCachePath(d.id), { idempotent: true }).catch(() => {});
-          queryClient.invalidateQueries({ queryKey: ['documents'] });
-        } catch {
-          setAlertData({ title: 'Error', message: 'Failed to delete document.' });
-        }
-      },
-    });
+    remove(d);
   }
 
-  const docs = listQuery.data ?? [];
+  const docs = useMemo(() => (listQuery.data ?? []).filter(d => !hidden.has(d.id)), [listQuery.data, hidden]);
   // Group by category
   const groups = useMemo(() => {
     const map = new Map<string, DocMeta[]>();
@@ -174,16 +174,20 @@ export default function DocumentsScreen() {
       />
 
       {listQuery.isLoading ? (
-        <ActivityIndicator style={{ marginTop: 40 }} color={c.text} />
+        <SkeletonList count={4} />
       ) : (
         <ScrollView
           contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={listQuery.isFetching} onRefresh={listQuery.refetch} />}
+          refreshControl={<RefreshControl refreshing={listQuery.isRefetching} onRefresh={listQuery.refetch} tintColor={c.textMuted} />}
         >
           <Text style={styles.heading}>Documents</Text>
           <Text style={styles.sub}>Insurance, IDs, vehicle papers, warranties & receipts — kept safe</Text>
 
-          {docs.length === 0 ? (
+          {listQuery.isError && !listQuery.data ? (
+            <View style={styles.card}>
+              <ErrorState what="your documents" onRetry={() => listQuery.refetch()} />
+            </View>
+          ) : docs.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyIcon}>🗂️</Text>
               <Text style={styles.emptyText}>No documents yet.</Text>
@@ -207,9 +211,7 @@ export default function DocumentsScreen() {
                             {exp ? <Text style={exp.urgent ? styles.expUrgent : styles.expOk}>{exp.text}</Text> : null}
                           </Text>
                         </View>
-                        <TouchableOpacity onPress={() => deleteDoc(d)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={styles.deleteIcon}>🗑️</Text>
-                        </TouchableOpacity>
+                        <IconButton icon="🗑️" label={`Delete ${d.name}`} size={16} style={{ marginVertical: -10, marginRight: -8 }} onPress={() => deleteDoc(d)} />
                       </TouchableOpacity>
                     );
                   })}
@@ -222,17 +224,26 @@ export default function DocumentsScreen() {
       )}
 
       {/* Add FAB */}
-      <TouchableOpacity style={styles.fab} onPress={() => setAdding(true)}>
+      <TouchableOpacity style={styles.fab} onPress={() => setAdding(true)} accessibilityRole="button" accessibilityLabel="Add document">
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
 
       {/* Viewer */}
       <Modal visible={!!viewId} transparent animationType="fade" onRequestClose={() => setViewId(null)}>
         <View style={styles.viewerRoot}>
-          <TouchableOpacity style={styles.viewerClose} onPress={() => setViewId(null)}>
+          <TouchableOpacity style={styles.viewerClose} onPress={() => setViewId(null)} accessibilityRole="button" accessibilityLabel="Close document" hitSlop={6}>
             <Text style={styles.viewerCloseText}>✕</Text>
           </TouchableOpacity>
-          {viewQuery.isLoading || !viewQuery.data ? (
+          {viewQuery.isError && !viewQuery.data ? (
+            <View style={styles.viewerDoc}>
+              <Text style={{ fontSize: 40 }}>⚠️</Text>
+              <Text style={styles.viewerDocName}>Couldn’t load this document</Text>
+              <TouchableOpacity style={styles.viewerOpenBtn} onPress={() => viewQuery.refetch()} accessibilityRole="button">
+                <Text style={styles.viewerOpenText}>Try again</Text>
+              </TouchableOpacity>
+              <Text style={styles.viewerDocHint}>Check your connection — opened documents are kept for offline use.</Text>
+            </View>
+          ) : viewQuery.isLoading || !viewQuery.data ? (
             <ActivityIndicator color="#fff" />
           ) : isPreviewableImage(viewQuery.data.mimeType) ? (
             <Image source={{ uri: viewQuery.data.dataUri }} style={styles.viewerImage} resizeMode="contain" />
@@ -267,7 +278,7 @@ export default function DocumentsScreen() {
 
 const makeStyles = (c: Theme) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.bg },
-  content: { padding: 16, paddingBottom: 32 },
+  content: { padding: 16, paddingBottom: 88 },
   heading: { fontSize: 22, fontWeight: '700', color: c.text },
   sub: { fontSize: 13, color: c.textFaint, marginTop: 2, marginBottom: 12 },
 
@@ -281,7 +292,6 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   rowMeta: { fontSize: 11, color: c.textFaint, marginTop: 2 },
   expUrgent: { color: c.danger, fontWeight: '600' },
   expOk: { color: c.textMuted },
-  deleteIcon: { fontSize: 16 },
 
   emptyCard: { backgroundColor: c.card, borderRadius: 14, padding: 28, alignItems: 'center', borderWidth: 1, borderColor: c.cardBorder, marginTop: 8 },
   emptyIcon: { fontSize: 32, marginBottom: 8 },
@@ -289,7 +299,7 @@ const makeStyles = (c: Theme) => StyleSheet.create({
   emptyHint: { fontSize: 12, color: c.textFaint, marginTop: 4, textAlign: 'center' },
 
   fab: {
-    position: 'absolute', bottom: 104, right: 20, width: 52, height: 52, borderRadius: 26,
+    position: 'absolute', bottom: 20, right: 20, width: 52, height: 52, borderRadius: 26,
     backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center',
     shadowColor: c.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 8, elevation: 6,
   },
